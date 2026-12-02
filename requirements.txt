@@ -1,0 +1,3 @@
+# Windows paketi (Qt5: Windows 10'un tüm sürümleri)
+PySide2==5.15.2.1
+pymupdf>=1.24

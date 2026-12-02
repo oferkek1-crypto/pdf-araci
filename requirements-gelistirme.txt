@@ -1,0 +1,5 @@
+# Geliştirme (Linux/macOS, Python 3.11+)
+PySide6
+pymupdf>=1.24
+pillow
+pytest

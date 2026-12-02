@@ -1,0 +1,82 @@
+name: Windows derle
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          architecture: x64
+
+      - name: Bağımlılıklar
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller pillow pytest
+
+      - name: Testler
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q
+
+      - name: Sürüm
+        id: surum
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF#refs/tags/v}"; else v=$(python -c "import pdfaraci; print(pdfaraci.__version__)"); fi
+          echo "v=$v" >> "$GITHUB_OUTPUT"
+
+      - name: PyInstaller
+        run: >
+          pyinstaller --noconfirm --clean --windowed --name PDFAraci
+          --icon kurulum/pdfaraci.ico
+          --exclude-module PySide6 --exclude-module tkinter --exclude-module pytest
+          main.py
+
+      - name: Exe öz testi
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          ./dist/PDFAraci/PDFAraci.exe --oztest > oztest.txt 2>&1; kod=$?
+          cat oztest.txt
+          grep -q "OZTEST TAMAM" oztest.txt && [ $kod -eq 0 ]
+
+      - name: Kurulum dosyası (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          & $iscc "/DSurum=${{ steps.surum.outputs.v }}" kurulum\kurulum.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Compress-Archive -Path dist\PDFAraci -DestinationPath "cikti\PDFAraci_Tasinabilir_${{ steps.surum.outputs.v }}.zip"
+          Get-ChildItem cikti
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PDFAraci-${{ steps.surum.outputs.v }}
+          path: cikti/*
+
+      - name: Sürüm yayını (etiketle)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: cikti/*
+          body: |
+            **Kurulum:** `PDFAraci_Kurulum_${{ steps.surum.outputs.v }}.exe` dosyasını indir, çalıştır.
+            Windows "bilinmeyen yayıncı" uyarısı verirse: *Ek bilgi → Yine de çalıştır*.
+            Kurulumsuz kullanmak için `PDFAraci_Tasinabilir` zip'ini aç, `PDFAraci.exe`'yi çalıştır.
