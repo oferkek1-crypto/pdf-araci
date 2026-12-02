@@ -83,7 +83,7 @@ def test_duzenleme_araclari(pdf5):
         p = d[0]
         p.set_rotation(rot)
         I.metin_yaz(p, pymupdf.Point(100, 300), "Öğrenci şçğüıİ", 14)
-        assert "Öğrenci şçğüıİ" in p.get_text()
+        assert "Öğrenci şçğüıİ" in p.get_text().replace("\xa0", " ")
     p = d[1]
     I.vurgula(p, pymupdf.Rect(60, 80, 200, 110))
     I.kutu(p, pymupdf.Rect(50, 200, 150, 260))
