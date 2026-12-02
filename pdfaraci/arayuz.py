@@ -1495,27 +1495,27 @@ class AnaPencere(QtWidgets.QMainWindow):
             QtWidgets.QApplication.focusWidget().paste() if hasattr(
                 QtWidgets.QApplication.focusWidget(), "paste") else None
             return
-        md = QtWidgets.QApplication.clipboard().mimeData()
+        pano = QtWidgets.QApplication.clipboard()  # PySide2: QMimeData'yı bekletme, silinebiliyor
         pno = self.gecerli
-        if md.hasImage():
-            img = QtGui.QImage(md.imageData())
-            if not img.isNull():
-                tampon = QtCore.QBuffer()
-                tampon.open(QtCore.QIODevice.WriteOnly)
-                img.save(tampon, "PNG")
-                self.gorsel_ekle(pno, bytes(tampon.data()))
-                return
-        if md.hasUrls():
-            resimler = [u.toLocalFile() for u in md.urls()
-                        if u.isLocalFile() and u.toLocalFile().lower().endswith(I.RESIM_UZANTILARI)]
-            if resimler:
-                for y in resimler:
-                    with open(y, "rb") as f:
-                        self.gorsel_ekle(pno, f.read())
-                return
-        if md.hasText() and md.text().strip():
+        img = pano.image()
+        if not img.isNull():
+            tampon = QtCore.QBuffer()
+            tampon.open(QtCore.QIODevice.WriteOnly)
+            img.save(tampon, "PNG")
+            self.gorsel_ekle(pno, bytes(tampon.data()))
+            return
+        urller = list(pano.mimeData().urls()) if pano.mimeData() is not None else []
+        resimler = [u.toLocalFile() for u in urller
+                    if u.isLocalFile() and u.toLocalFile().lower().endswith(I.RESIM_UZANTILARI)]
+        if resimler:
+            for y in resimler:
+                with open(y, "rb") as f:
+                    self.gorsel_ekle(pno, f.read())
+            return
+        metin = pano.text()
+        if metin.strip():
             o = self._gorunen_orta(pno)
-            html = N.duz_metinden_html(md.text().strip())
+            html = N.duz_metinden_html(metin.strip())
             self._nesne_islemi(lambda: N.metin_kutusu_ekle(
                 self.doc, pno, pymupdf.Rect(o.x - 130, o.y, o.x + 130, o.y + 20), html,
                 oto_yukseklik=True), pno)
