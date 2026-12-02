@@ -31,7 +31,7 @@ jobs:
       - name: Testler
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest -q
+        run: python -m pytest -q -p no:cacheprovider
 
       - name: Sürüm
         id: surum
@@ -39,12 +39,18 @@ jobs:
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF#refs/tags/v}"; else v=$(python -c "import pdfaraci; print(pdfaraci.__version__)"); fi
           echo "v=$v" >> "$GITHUB_OUTPUT"
+          echo "qt=$(python -c "import PySide2, os; print(os.path.dirname(PySide2.__file__))")" >> "$GITHUB_OUTPUT"
 
       - name: PyInstaller
+        shell: bash
         run: >
           pyinstaller --noconfirm --clean --windowed --name PDFAraci
           --icon kurulum/pdfaraci.ico
+          --add-data "pdfaraci/fonts;pdfaraci/fonts"
+          --add-data "${{ steps.surum.outputs.qt }}/translations/qtbase_tr.qm;PySide2/translations"
+          --collect-data docx
           --exclude-module PySide6 --exclude-module tkinter --exclude-module pytest
+          --exclude-module matplotlib --exclude-module IPython
           main.py
 
       - name: Exe öz testi
@@ -56,14 +62,20 @@ jobs:
           cat oztest.txt
           grep -q "OZTEST TAMAM" oztest.txt && [ $kod -eq 0 ]
 
-      - name: Kurulum dosyası (Inno Setup)
+      - name: Kurulum dosyası ve taşınabilir sürüm
         shell: pwsh
         run: |
+          $v = "${{ steps.surum.outputs.v }}"
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
-          & $iscc "/DSurum=${{ steps.surum.outputs.v }}" kurulum\kurulum.iss
+          & $iscc "/DSurum=$v" kurulum\kurulum.iss
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          Compress-Archive -Path dist\PDFAraci -DestinationPath "cikti\PDFAraci_Tasinabilir_${{ steps.surum.outputs.v }}.zip"
+          New-Item -ItemType Directory -Force tasinabilir | Out-Null
+          Copy-Item dist\PDFAraci "tasinabilir\PDFAraci_$v" -Recurse
+          New-Item -ItemType File "tasinabilir\PDFAraci_$v\TASINABILIR" | Out-Null
+          Copy-Item kurulum\BENI_OKU.txt "tasinabilir\PDFAraci_$v\BENİ OKU.txt"
+          Compress-Archive -Path "tasinabilir\PDFAraci_$v" -DestinationPath "cikti\PDFAraci_Tasinabilir_$v.zip"
+          Copy-Item kurulum\BENI_OKU.txt "cikti\BENİ OKU.txt"
           Get-ChildItem cikti
 
       - uses: actions/upload-artifact@v4
@@ -77,6 +89,5 @@ jobs:
         with:
           files: cikti/*
           body: |
-            **Kurulum:** `PDFAraci_Kurulum_${{ steps.surum.outputs.v }}.exe` dosyasını indir, çalıştır.
-            Windows "bilinmeyen yayıncı" uyarısı verirse: *Ek bilgi → Yine de çalıştır*.
-            Kurulumsuz kullanmak için `PDFAraci_Tasinabilir` zip'ini aç, `PDFAraci.exe`'yi çalıştır.
+            **Taşınabilir:** `PDFAraci_Tasinabilir_${{ steps.surum.outputs.v }}.zip` indir, sağ tık → Özellikler → *Engellemeyi kaldır* → Tümünü ayıkla → `PDFAraci.exe`.
+            **Kurulum:** `PDFAraci_Kurulum_${{ steps.surum.outputs.v }}.exe`.

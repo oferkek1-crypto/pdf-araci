@@ -1,0 +1,6 @@
+Programla gelen yazı tipleri ve lisansları
+=========================================
+SIL Open Font License 1.1 (OFL.txt): Andika, Lato, PT Sans, Crimson Text, Kalam, Patrick Hand,
+  Courgette, Pacifico, Lobster, Amatic SC, Sriracha  — kaynak: github.com/google/fonts
+Apache License 2.0 (APACHE-LICENSE.txt): Special Elite
+Ubuntu Font Licence 1.0: Ubuntu  — kaynak: PyMuPDF-Fonts paketi

@@ -1,0 +1,25 @@
+﻿PDF Aracı — Taşınabilir sürüm
+=============================
+
+Kurulum gerekmez. PDFAraci.exe dosyasına çift tıkla.
+Klasörü USB belleğe kopyalayıp başka bilgisayarda da kullanabilirsin.
+Ayarlar bu klasördeki ayarlar.ini dosyasında tutulur.
+
+"Windows bilgisayarınızı korudu" (SmartScreen) uyarısı çıkmasın diye
+----------------------------------------------------------------------
+Program imzasız olduğu için internetten indirilen kopyada Windows uyarı verir.
+Uyarıyı tamamen kaldırmak için zip dosyasını AÇMADAN ÖNCE:
+
+  1. İndirdiğin .zip dosyasına sağ tıkla → Özellikler.
+  2. Altta "Güvenlik: Bu dosya başka bir bilgisayardan geldi..." yazısının
+     yanındaki "Engellemeyi kaldır" kutusunu işaretle → Tamam.
+  3. Şimdi zip'e sağ tıkla → Tümünü ayıkla.
+
+Böylece çıkan hiçbir dosya uyarı vermez. Bunu her bilgisayarda bir kez yapman yeterli.
+
+Zip'i önceden açtıysan: klasörde boş bir yere Shift + sağ tık →
+"PowerShell penceresini burada açın" → şunu yaz ve Enter'a bas:
+
+  Get-ChildItem -Recurse | Unblock-File
+
+Uyarı yine de çıkarsa: "Ek bilgi" → "Yine de çalıştır".

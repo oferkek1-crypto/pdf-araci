@@ -162,6 +162,12 @@ def resim_to_pdf(resimler, cikti, a4=False):
 
 def metni_disa_aktar(doc, cikti, sayfalar=None):
     sayfalar = range(doc.page_count) if sayfalar is None else sayfalar
+    kopya = pymupdf.open("pdf", doc.tobytes())  # eklenen metin kutuları da dahil olsun
+    try:
+        kopya.bake(annots=True, widgets=True)
+        doc = kopya
+    except Exception:  # noqa: BLE001
+        pass
     with open(cikti, "w", encoding="utf-8-sig") as f:
         for s in sayfalar:
             f.write(f"===== Sayfa {s + 1} =====\n")

@@ -2,23 +2,31 @@
 
 Windows 10 (tüm sürümler, 64-bit) için Türkçe PDF programı: okuma, düzenleme, birleştirme, bölme, ayıklama.
 
-## Kurulum
-1. **Releases** bölümünden `PDFAraci_Kurulum_X.Y.Z.exe` dosyasını indir ve çalıştır.
-2. Windows SmartScreen "bilinmeyen yayıncı" uyarısı verirse **Ek bilgi → Yine de çalıştır** seç. Exe imzasız olduğu için bu uyarı normal.
-3. Yönetici izni yoksa kurulum ekranında "yalnız benim için" seçeneğini kullan.
+## Kurulum (taşınabilir, önerilen)
+1. `PDFAraci_Tasinabilir_X.Y.Z.zip` dosyasını indir.
+2. **SmartScreen uyarısı çıkmasın diye:** zip'e sağ tık → **Özellikler** → altta **Engellemeyi kaldır** kutusunu işaretle → Tamam.
+3. Zip'e sağ tık → **Tümünü ayıkla** → klasördeki `PDFAraci.exe`'yi çalıştır. Kurulum gerekmez, USB bellekten de çalışır.
 
-Kurmadan kullanmak için `PDFAraci_Tasinabilir_X.Y.Z.zip` dosyasını aç ve `PDFAraci.exe`'yi çalıştır.
+Kurulumlu sürüm için `PDFAraci_Kurulum_X.Y.Z.exe` (aynı "Engellemeyi kaldır" adımı onda da geçerli). Yönetici izni yoksa "yalnız benim için" seç.
 
 ## Özellikler
 | Alan | Neler var |
 |---|---|
-| Okuma | Sürekli kaydırma, küçük resimler, yakınlaştırma (Ctrl+tekerlek), genişliğe/sayfaya sığdırma, arama (F3), tam ekran, yazdırma, şifreli PDF açma, son açılanlar |
-| Düzenleme | Türkçe karakterli metin ekleme, vurgulama, kalem, kutu, yapışkan not, resim/imza koyma, **beyazlatma** (alttaki metni gerçekten siler; üstüne yeni metin yazılırsa "metin değiştirme" olur), açıklama silme (sağ tık), 20 adım geri al/yinele |
-| Sayfa | Sürükleyerek sıralama, döndürme, silme, boş sayfa, başka PDF'den ya da resimden sayfa ekleme |
-| Birleştirme | Çok sayıda PDF ve resmi sırayla tek PDF yapma (pencereye birden çok dosya sürükle) |
-| Ayıklama/bölme | Seçili sayfaları ya da aralıkları (`1-3, 7, 10-`) yeni PDF yapma; her sayfa / her N sayfa / aralıklara göre bölme |
-| Dönüştürme | PDF'yi PNG/JPG yapma, resimlerden PDF yapma (A4 ya da resim boyutu), metni .txt olarak dışa aktarma |
-| Diğer | Şifreli kaydetme (AES-256), boyut küçültme, belge bilgileri |
+| Okuma | Sürekli kaydırma, küçük resimler, yakınlaştırma (Ctrl+tekerlek), arama (F3), tam ekran, yazdırma, şifreli PDF, son açılanlar, sütun kılavuzu |
+| Metin kutusu | Taşınabilir ve yeniden düzenlenebilir (çift tık). Türkçe destekli 13 gömülü yazı tipi + Windows yazı tipleri (Arial, Calibri, Times, Comic Sans…) + **Yazı tipi ekle**. Boyut, kalın, italik, altı/üstü çizili, yazı rengi, yazı zemini, sola/ortaya/sağa/iki yana hizalama, satır aralığı, dolgu rengi ve örtücülüğü, kenarlık, yuvarlak köşe, 1–4 sütun, yazdırma alanı (genişlik/yükseklik, taşarsa uzat/küçült/kes), canlı önizleme |
+| Mevcut metin | "Metni düzenle": PDF'deki yazıyı seçilen alanda taşınabilir, düzenlenebilir kutuya çevirir |
+| Görsel | Resim aracı (alan çiz ya da tıkla), Ekle → Resim (Ctrl+Shift+I), **Ctrl+V** ile panodan resim/yazı yapıştırma, resim dosyasını sayfaya sürükle-bırak, imza çizme; hepsi taşınır ve boyutlandırılır |
+| Şekiller | Düz/kesikli çizgi, ok, çift ok (10 uç tipi), dikdörtgen, daire/elips, ✓, ✗, ★; çizgi tipleri: düz, kesikli, uzun kesikli, noktalı, kesik-nokta; Shift ile düz çizgi/kare/daire |
+| Fosforlu kalem | Metni vurgula, altını çiz, üstünü çiz, dalgalı alt çizgi, serbest fosforlu, alanı boya; 6 hızlı renk |
+| Renk ve fırça | 6 palet × 20 renk (Standart, Pastel, Canlı, Koyu, Fosforlu, Okul) + özel renk; fırça 0,5–72 pt; örtücülük |
+| Nesneler | Seç, sürükle-taşı, tutamaklarla boyutlandır, oklarla kaydır, çoğalt (Ctrl+D), öne getir, sil (Del), silgi aracı, 30 adım geri al |
+| PDF oluştur | A4/A5/A3/B5/Letter/Legal, dikey/yatay, 1–4 sütun, sütun ayırıcı, boş/çizgili/kareli/noktalı/çift çizgili şablon, "Ad Soyad / Sınıf / Tarih" satırı, sütunlara ve sayfalara akan metin |
+| Sayfa | Sürükleyerek sıralama, döndürme, silme, boş sayfa, başka PDF'den ya da resimden sayfa |
+| Birleştir / böl / ayıkla | Çoklu PDF ve resim birleştirme; aralıkla (`1-3, 7, 10-`) ayıklama ve bölme |
+| Word'e aktar | `.docx` (Word 2007+), `.doc` (Word 97-2003 uyumlu, RTF tabanlı), `.rtf`; düzenlenebilir metin ya da birebir sayfa görüntüsü |
+| Diğer | PDF→PNG/JPG, resimlerden PDF, .txt dışa aktarma, şifreli kaydetme, boyut küçültme, düzleştirilmiş kopya |
+
+Arayüz tamamen Türkçe; Qt'nin kendi düğmeleri (Tamam, İptal, Kes, Kopyala…) da Türkçe çeviriyle gelir.
 
 ## Geliştirme
 ```bash
