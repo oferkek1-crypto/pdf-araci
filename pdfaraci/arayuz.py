@@ -29,8 +29,9 @@ ARACLAR = [
 
 def pixmap_to_qimage(pix):
     fmt = QtGui.QImage.Format_RGB888
-    img = QtGui.QImage(pix.samples, pix.width, pix.height, pix.stride, fmt)
-    return img.copy()
+    veri = bytes(pix.samples)  # PySide2 memoryview ile çöküyor; bytes güvenli
+    img = QtGui.QImage(veri, pix.width, pix.height, pix.stride, fmt)
+    return img.copy()  # veri yaşamadan önce kopyala
 
 
 def ikon_olustur():
