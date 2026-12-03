@@ -26,3 +26,15 @@ def pdf5(tmp_path):
 @pytest.fixture
 def pdf3(tmp_path):
     return ornek_pdf(str(tmp_path / "ikinci.pdf"), 3, "Ek")
+
+
+@pytest.fixture(autouse=True)
+def _bolunmez_bosluk_esitle(monkeypatch):
+    """Windows yazı tipleri (Calibri, Arial…) boşluğu metin çıkarırken bölünmez boşluk (U+00A0)
+    olarak verir. Testlerde metin karşılaştırması boşluk türünden bağımsız olsun."""
+    asil = pymupdf.Page.get_text
+
+    def get_text(self, *a, **k):
+        sonuc = asil(self, *a, **k)
+        return sonuc.replace("\xa0", " ") if isinstance(sonuc, str) else sonuc
+    monkeypatch.setattr(pymupdf.Page, "get_text", get_text)
