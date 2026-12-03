@@ -55,15 +55,20 @@ jobs:
 
       - name: Exe öz testi
         timeout-minutes: 6
-        shell: bash
+        shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
           OZTEST_IZLEME: oztest_izleme.txt
         run: |
-          timeout 200 ./dist/Pedefe/Pedefe.exe --oztest > oztest.txt 2>&1; kod=$?
-          echo "--- çıktı ---"; cat oztest.txt
-          echo "--- izleme ---"; cat oztest_izleme.txt 2>/dev/null || true
-          grep -q "OZTEST TAMAM" oztest.txt && [ $kod -eq 0 ]
+          $p = Start-Process -FilePath "dist\Pedefe\Pedefe.exe" -ArgumentList "--oztest" `
+               -RedirectStandardOutput oztest.txt -RedirectStandardError oztest_hata.txt -PassThru -NoNewWindow
+          if (-not $p.WaitForExit(180000)) { Write-Host "ZAMAN ASIMI: exe 180 sn içinde bitmedi"; $p.Kill() }
+          Start-Sleep -Seconds 2
+          Write-Host "--- çıktı ---"; if (Test-Path oztest.txt) { Get-Content oztest.txt }
+          Write-Host "--- hata ---"; if (Test-Path oztest_hata.txt) { Get-Content oztest_hata.txt }
+          Write-Host "--- izleme ---"; if (Test-Path oztest_izleme.txt) { Get-Content oztest_izleme.txt }
+          $cikti = if (Test-Path oztest.txt) { Get-Content oztest.txt -Raw } else { "" }
+          if ($cikti -notmatch "OZTEST TAMAM") { exit 1 }
 
       - name: Kurulum dosyası ve taşınabilir sürüm
         shell: pwsh

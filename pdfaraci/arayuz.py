@@ -2587,8 +2587,21 @@ def _turkce_ceviri(app):
     return bool(app._ceviriler)
 
 
+def _adim_yaz(ad):
+    f = getattr(calistir, "_izleme", None)
+    if f:
+        f.write(f"ADIM: {ad}\n")
+        f.flush()
+
+
 def calistir(argv=None):
     argv = list(sys.argv if argv is None else argv)
+    izleme = os.environ.get("OZTEST_IZLEME")
+    if "--oztest" in argv and izleme:  # takılırsa 100 sn sonra nerede olduğunu yaz ve çık
+        import faulthandler
+        calistir._izleme = open(izleme, "w", buffering=1)
+        calistir._izleme.write("ADIM: başlatıldı\n")
+        faulthandler.dump_traceback_later(100, exit=True, file=calistir._izleme)
     if hasattr(Qt, "AA_EnableHighDpiScaling"):
         try:
             QtWidgets.QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
@@ -2599,9 +2612,13 @@ def calistir(argv=None):
     app.setApplicationName(UYGULAMA)
     app.setStyle("Fusion")
     app.setWindowIcon(ikon_olustur())
+    _adim_yaz("uygulama oluştu")
     _turkce_ceviri(app)
+    _adim_yaz("çeviri yüklendi")
     D.qt_yazitiplerini_yukle()
+    _adim_yaz("yazı tipleri yüklendi")
     p = AnaPencere()
+    _adim_yaz("pencere oluştu")
     geo = p._ayarlar().value("pencere")
     if geo is not None:
         p.restoreGeometry(geo)
@@ -2623,17 +2640,9 @@ def _oztest(app, p):
     p._oztest = True
     p._oztest_hatalari = hatalar
 
-    izleme = os.environ.get("OZTEST_IZLEME")
-    if izleme:  # takılırsa 120 sn sonra hangi satırda olduğunu yaz ve çık
-        import faulthandler
-        _f = open(izleme, "w", buffering=1)
-        faulthandler.dump_traceback_later(120, exit=True, file=_f)
-
     def adim(ad):
         print("ADIM:", ad, flush=True)
-        if izleme:
-            _f.write(f"ADIM: {ad}\n")
-            _f.flush()
+        _adim_yaz(ad)
 
     def dene(ad, kosul):
         adim(ad)
