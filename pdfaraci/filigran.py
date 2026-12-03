@@ -589,6 +589,19 @@ class _Sahip:
         return False
 
 
+def _alfa_degeri(self, ad):
+    """ExtGState /ca değeri (yoksa None)."""
+    try:
+        t, v = _kaynak(self.doc, self.xref, self.sayfa_mi, f"ExtGState/{ad}/ca")
+        if t in ("float", "int"):
+            return float(v)
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+_Sahip.alfa_degeri = _alfa_degeri
+
 _WM_RE = re.compile(r"/Subtype\s*/Watermark\b")
 
 
@@ -639,6 +652,7 @@ class _Tarama:
         self.xo_tur = {}
         self.sahipler = {}      # xref -> _Sahip (formlar)
         self.sayfa_sahip = {}   # pno -> _Sahip
+        self.sayfa_alani = {}   # pno -> alan (pt²)
 
     # --- sahip analizi ---
     def blok_turu(self, sahip, ac):
@@ -734,8 +748,13 @@ class _Tarama:
                            (abs(ctm.c) > 1e-3 and abs(ctm.d) > 1e-3)
                     s_alfa = saydam or self.form_saydam_mi(x)
                     ozet = self.ozet(x)
+                    sayfa_alan = max(self.sayfa_alani.get(pno, 0) or 1, 1)
+                    oran = abs(ctm.a * ctm.d - ctm.b * ctm.c) / sayfa_alan \
+                        if self.xo_tur.get(x) == "/Image" else 0.0
+                    smask = self.xo_tur.get(x) == "/Image" and \
+                        self.doc.xref_get_key(x, "SMask")[0] != "null"
                     self.xo_kullanim.setdefault(ozet, {}).setdefault(pno, []).append(
-                        (x, egik, s_alfa))
+                        (x, egik, s_alfa, oran, smask))
                 if _form_mu(self.doc, x) and x not in ziyaret:
                     ziyaret.add(x)
                     f = self.form(x)
@@ -772,10 +791,445 @@ class _Tarama:
             for ax, _, _ in sayfa.annot_xrefs():
                 if doc.xref_get_key(ax, "Subtype")[1] == "/Watermark":
                     self.acik.setdefault(pno, []).append(ax)
+            self.sayfa_alani[pno] = abs(sayfa.mediabox.width * sayfa.mediabox.height)
             sahip = _Sahip(doc, sayfa.xref, True, pno)
             self.sayfa_sahip[pno] = sahip
             self.sahip_tara(sahip, pno, set())
         return self
+
+
+# ---------------------------------------------------------------------------
+# İşaretsiz metin filigranı tanıma (içerik akışındaki BT…ET nesneleri)
+# ---------------------------------------------------------------------------
+
+_Q_GUVENLI = frozenset({b"cm", b"gs", b"rg", b"RG", b"g", b"G", b"k", b"K", b"sc", b"scn", b"SC",
+                        b"SCN", b"cs", b"CS", b"w", b"J", b"j", b"M", b"d", b"ri", b"i", b"Tf",
+                        b"Tr", b"Tc", b"Tw", b"Tz", b"TL", b"Ts"})
+_GOSTER = frozenset({b"Tj", b"TJ", b"'", b'"'})
+
+
+def _dizgi_bayt(raw):
+    """(…) ya da <…> belirtecini bayt dizisine çevirir."""
+    if raw[:1] == b"<":
+        h = re.sub(rb"[^0-9A-Fa-f]", b"", raw)
+        if len(h) % 2:
+            h += b"0"
+        return bytes.fromhex(h.decode())
+    ic = raw[1:-1] if raw.endswith(b")") else raw[1:]
+    cikis, i, n = bytearray(), 0, len(ic)
+    kacis = {ord("n"): 10, ord("r"): 13, ord("t"): 9, ord("b"): 8, ord("f"): 12}
+    while i < n:
+        c = ic[i]
+        if c == 0x5C and i + 1 < n:
+            d = ic[i + 1]
+            if 0x30 <= d <= 0x37:
+                j, v, k = i + 1, 0, 0
+                while j < n and k < 3 and 0x30 <= ic[j] <= 0x37:
+                    v = v * 8 + ic[j] - 0x30
+                    j += 1
+                    k += 1
+                cikis.append(v & 255)
+                i = j
+                continue
+            if d in kacis:
+                cikis.append(kacis[d])
+            elif d in (10, 13):
+                if d == 13 and ic[i + 2:i + 3] == b"\n":
+                    i += 1
+            else:
+                cikis.append(d)
+            i += 2
+            continue
+        cikis.append(c)
+        i += 1
+    return bytes(cikis)
+
+
+def _goster_parcalari(op):
+    """Gösterme işleminin dizgileri: [bayt | sayı(ayar)]."""
+    parcalar = []
+    for tur, deger in op.args:
+        if tur in ("dizgi", "hex"):
+            parcalar.append(_dizgi_bayt(deger))
+        elif tur == "dizi" and op.op == b"TJ":
+            k = 1
+            while True:
+                tok = _sonraki(deger, k)
+                if tok is None or tok[0] == "dizi_kapa":
+                    break
+                k = tok[3]
+                if tok[0] in ("dizgi", "hex"):
+                    parcalar.append(_dizgi_bayt(tok[1]))
+                elif tok[0] == "sayi":
+                    try:
+                        parcalar.append(float(tok[1]))
+                    except ValueError:
+                        pass
+    return parcalar
+
+
+def _hex_utf16(h):
+    try:
+        b = bytes.fromhex(re.sub(r"\s", "", h))
+        return b.decode("utf-16-be", "ignore")
+    except ValueError:
+        return ""
+
+
+class _FontCozucu:
+    """Yazı tipinin kodlarını metne çevirir (ToUnicode; yoksa tek baytlı fontlarda cp1252)."""
+
+    def __init__(self, doc, xref):
+        self.iki = False
+        self.harita = {}
+        self.bilinen = False
+        if not xref:
+            return
+        try:
+            self.iki = doc.xref_get_key(xref, "Subtype")[1] == "/Type0"
+            t, v = doc.xref_get_key(xref, "ToUnicode")
+            if t == "xref":
+                self._cmap(doc.xref_stream(_refler(v)[0]) or b"")
+        except Exception:  # noqa: BLE001
+            pass
+        self.bilinen = bool(self.harita) or not self.iki
+
+    def _cmap(self, veri):
+        s = veri.decode("latin-1")
+        for blok in re.findall(r"beginbfchar(.*?)endbfchar", s, re.S):
+            for a, b in re.findall(r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]*)>", blok):
+                self.harita[int(a, 16)] = _hex_utf16(b)
+        for blok in re.findall(r"beginbfrange(.*?)endbfrange", s, re.S):
+            for m in re.finditer(r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(\[[^\]]*\]|<[0-9A-Fa-f]*>)", blok):
+                lo, hi, hedef = int(m.group(1), 16), int(m.group(2), 16), m.group(3)
+                if hedef.startswith("["):
+                    for k, h in enumerate(re.findall(r"<([0-9A-Fa-f]*)>", hedef)):
+                        if lo + k <= hi:
+                            self.harita[lo + k] = _hex_utf16(h)
+                else:
+                    taban = _hex_utf16(hedef[1:-1])
+                    if taban:
+                        for k in range(min(hi - lo, 0xFFFF) + 1):
+                            self.harita[lo + k] = taban[:-1] + chr(ord(taban[-1]) + k)
+
+    def coz(self, b):
+        if self.iki:
+            kodlar = [(b[i] << 8) | b[i + 1] for i in range(0, len(b) - 1, 2)]
+        else:
+            kodlar = list(b)
+        sonuc = []
+        for k in kodlar:
+            if k in self.harita:
+                sonuc.append(self.harita[k])
+            elif not self.iki:
+                sonuc.append(bytes([k]).decode("cp1252", "replace") if k >= 32 else " ")
+        return "".join(sonuc)
+
+
+def _aciklik(op, args):
+    """Doldurma rengi açıklığı 0 (siyah) … 1 (beyaz); anlaşılamazsa None."""
+    try:
+        v = [float(a[1]) for a in args if a[0] == "sayi"]
+    except ValueError:
+        return None
+    if op in (b"g",) or (op in (b"sc", b"scn") and len(v) == 1):
+        return v[0]
+    if op == b"rg" or (op in (b"sc", b"scn") and len(v) == 3):
+        return sum(v[:3]) / 3.0
+    if op == b"k" or (op in (b"sc", b"scn") and len(v) == 4):
+        return (1 - min(1.0, v[3])) * (1 - sum(v[:3]) / 3.0)
+    return None
+
+
+def _norm(s):
+    return re.sub(r"[\W_]+", "", _sadelestir(s))
+
+
+def _aci_kat_degil(aci, tol=3.0):
+    k = aci % 90.0
+    return min(k, 90.0 - k) > tol
+
+
+def _aci_farki_derece(a, b):
+    f = abs(a - b) % 360.0
+    return min(f, 360.0 - f)
+
+
+class _Kayit:
+    """Bir BT…ET metin nesnesinin (bir kullanımdaki) özeti."""
+    __slots__ = ("sahip", "pno", "bt", "et", "shows", "metin", "norm", "boyut", "aci", "alfa",
+                 "acik", "x", "y", "genislik", "kural", "gizli_kimlik")
+
+    @property
+    def id(self):
+        return "metin:" + hashlib.md5(self.norm.encode("utf-8")).hexdigest()[:10]
+
+
+def _q_ciftleri(sahip):
+    if not hasattr(sahip, "_qc"):
+        yigin, cift = [], []
+        for i, op in enumerate(sahip.ops):
+            if op.op == b"q":
+                yigin.append(i)
+            elif op.op == b"Q" and yigin:
+                cift.append((yigin.pop(), i))
+        sahip._qc = cift
+    return sahip._qc
+
+
+class _MetinTarama:
+    """Sayfa ve Form XObject içeriklerindeki görünür metin nesnelerini toplar."""
+
+    def __init__(self, doc, tr, sayfalar=None, formlar=True, atla_formlar=frozenset()):
+        self.doc, self.tr = doc, tr
+        self.sayfalar = _sayfa_listesi(doc, sayfalar)
+        self.formlar = formlar
+        self.atla = set(atla_formlar)
+        self.kayitlar = []
+        self._fontlar = {}
+
+    def sahip(self, pno):
+        s = self.tr.sayfa_sahip.get(pno)
+        if s is None:
+            s = _Sahip(self.doc, self.doc[pno].xref, True, pno)
+            self.tr.sayfa_sahip[pno] = s
+        return s
+
+    def font(self, sahip, ad):
+        x = _kaynak_xref(self.doc, sahip.xref, sahip.sayfa_mi, "Font", ad) if ad else 0
+        if x not in self._fontlar:
+            self._fontlar[x] = _FontCozucu(self.doc, x)
+        return self._fontlar[x]
+
+    def form_matrisi(self, x):
+        t, v = self.doc.xref_get_key(x, "Matrix")
+        if t == "array":
+            try:
+                return pymupdf.Matrix(*[float(s) for s in v.strip("[]").split()][:6])
+            except (ValueError, TypeError):
+                pass
+        return pymupdf.Matrix(1, 1)
+
+    def forma_girilir(self, x):
+        d = self.doc
+        if not _form_mu(d, x) or x in self.atla:
+            return False
+        if d.xref_get_key(x, SAYFA_ANAHTARI)[0] != "null" or _acrobat_form_mu(d, x):
+            return False
+        return not (_xobject_oc(d, x) & self.tr.filigran_ocg)
+
+    def calistir(self):
+        for pno in self.sayfalar:
+            self.tara(self.sahip(pno), pno, self.doc[pno].transformation_matrix, set())
+        return self
+
+    def tara(self, sahip, pno, M0, ziyaret, alfa0=1.0, acik0=0.0):
+        tr = self.tr
+        bloklar = [(ac.bas, kapa.son) for ac, kapa, _ in _bloklar(sahip.ops) if tr.blok_turu(sahip, ac)]
+        ctm, alfa, acik, font, boyut, trmod = M0, alfa0, acik0, None, 0.0, 0
+        yigin = []
+        bt = None
+        for i, op in enumerate(sahip.ops):
+            o = op.op
+            if o == b"q":
+                yigin.append((ctm, alfa, acik, font, boyut, trmod))
+            elif o == b"Q":
+                if yigin:
+                    ctm, alfa, acik, font, boyut, trmod = yigin.pop()
+            elif o == b"cm" and len(op.args) == 6:
+                try:
+                    ctm = pymupdf.Matrix(*[float(a[1]) for a in op.args]) * ctm
+                except (ValueError, TypeError):
+                    pass
+            elif o == b"gs" and op.args:
+                ad = _ad(op.args[0])
+                v = sahip.alfa_degeri(ad) if ad else None
+                if v is not None:
+                    alfa = v
+            elif o in (b"rg", b"g", b"k", b"sc", b"scn"):
+                a = _aciklik(o, op.args)
+                if a is not None:
+                    acik = a
+            elif o == b"Tf" and len(op.args) >= 2:
+                font = _ad(op.args[0])
+                try:
+                    boyut = float(op.args[1][1])
+                except (ValueError, TypeError):
+                    pass
+            elif o == b"Tr" and op.args:
+                try:
+                    trmod = int(float(op.args[0][1]))
+                except (ValueError, TypeError):
+                    pass
+            elif o == b"BT":
+                bt = {"i": i, "tm": pymupdf.Matrix(1, 1), "shows": [], "ilk": None}
+            elif o == b"Do" and op.args:
+                if not self.formlar and not sahip.sayfa_mi:
+                    continue
+                ad = _ad(op.args[0])
+                x = sahip.xobject(ad) if ad else 0
+                if not x or x in ziyaret or not self.forma_girilir(x):
+                    continue
+                if any(b <= op.bas and op.son <= s for b, s in bloklar):
+                    continue
+                ziyaret.add(x)
+                f = tr.form(x)
+                if f is not None:
+                    self.tara(f, pno, self.form_matrisi(x) * ctm, ziyaret, alfa, acik)
+            elif bt is not None:
+                if o == b"Tm" and len(op.args) == 6:
+                    try:
+                        bt["tm"] = pymupdf.Matrix(*[float(a[1]) for a in op.args])
+                    except (ValueError, TypeError):
+                        pass
+                elif o in (b"Td", b"TD") and len(op.args) == 2:
+                    try:
+                        bt["tm"] = pymupdf.Matrix(1, 0, 0, 1, float(op.args[0][1]),
+                                                  float(op.args[1][1])) * bt["tm"]
+                    except (ValueError, TypeError):
+                        pass
+                elif o in _GOSTER:
+                    parcalar = _goster_parcalari(op)
+                    cozucu = self.font(sahip, font)
+                    metin, ham = [], b""
+                    for p in parcalar:
+                        if isinstance(p, float):
+                            if p <= -200 and metin:
+                                metin.append(" ")
+                        else:
+                            ham += p
+                            metin.append(cozucu.coz(p))
+                    if bt["ilk"] is None:
+                        bt["ilk"] = (bt["tm"] * ctm, boyut, alfa, acik, trmod)
+                    bt["shows"].append((i, "".join(metin), ham))
+                elif o == b"ET":
+                    self._bitir(sahip, pno, bt, i, bloklar)
+                    bt = None
+
+    def _bitir(self, sahip, pno, bt, et_i, bloklar):
+        if not bt["shows"] or bt["ilk"] is None:
+            return
+        M, boyut, alfa, acik, trmod = bt["ilk"]
+        if trmod in (3, 7) or boyut <= 0:
+            return
+        op_bt = sahip.ops[bt["i"]]
+        if any(b <= op_bt.bas and sahip.ops[et_i].son <= s for b, s in bloklar):
+            return
+        r = _Kayit()
+        r.sahip, r.pno, r.bt, r.et = sahip, pno, bt["i"], et_i
+        r.shows = [(i, m) for i, m, _ in bt["shows"]]
+        r.metin = " ".join(m.strip() for _, m, _ in bt["shows"] if m.strip()).strip()
+        r.norm = _norm(r.metin)
+        if not r.norm:
+            ham = b"".join(h for _, _, h in bt["shows"])
+            r.norm = "x" + hashlib.md5(ham).hexdigest()[:8]
+            r.metin = r.metin or "?"
+        det = abs(M.a * M.d - M.b * M.c)
+        r.boyut = boyut * math.sqrt(det)
+        r.aci = math.degrees(math.atan2(-M.b, M.a))
+        r.alfa, r.acik = alfa, acik
+        r.x, r.y = M.e, M.f
+        r.genislik = 0.5 * r.boyut * len(r.metin)
+        r.kural, r.gizli_kimlik = None, None
+        self.kayitlar.append(r)
+
+    # --- filigran işaretleme ---
+    def isaretle(self):
+        N = self.doc.page_count
+        genislik = {p: self.doc[p].rect.width for p in self.sayfalar}
+        for r in self.kayitlar:
+            if len(r.norm) < 2:
+                continue
+            saydam = r.alfa < 0.999
+            buyuk = r.boyut >= 24 or r.genislik >= 0.25 * genislik.get(r.pno, 595)
+            if _aci_kat_degil(r.aci) and buyuk:
+                r.kural = "egik"
+            elif saydam and r.boyut >= 24:
+                r.kural = "saydam"
+        # her sayfada aynı yerde tekrar eden büyük açık renkli metin
+        gruplar = {}
+        for r in self.kayitlar:
+            if r.kural is None and len(r.norm) >= 2 and r.boyut >= 20 and r.acik >= 0.6:
+                gruplar.setdefault(r.norm, []).append(r)
+        esik = max(2, int(math.ceil(0.6 * N)))
+        for kayitlar in gruplar.values():
+            for r in kayitlar:
+                sayfalar = {s.pno for s in kayitlar
+                            if abs(s.x - r.x) <= 3 and abs(s.y - r.y) <= 3}
+                if len(sayfalar) >= esik:
+                    r.kural = "tekrar"
+        return self
+
+    def adaylar(self):
+        gruplar = {}
+        for r in self.kayitlar:
+            if r.kural:
+                gruplar.setdefault(r.id, []).append(r)
+        sonuc = []
+        for kimlik, kayitlar in sorted(gruplar.items()):
+            sayfalar = sorted({r.pno for r in kayitlar})
+            say = {}
+            for r in kayitlar:
+                say[r.kural] = say.get(r.kural, 0) + 1
+            kural = max(say, key=lambda k: say[k])
+            ilk = next(r for r in kayitlar if r.kural == kural)
+            metin = ilk.metin if len(ilk.metin) <= 40 else ilk.metin[:39] + "…"
+            saydamlik = round((1 - ilk.alfa) * 100) if ilk.alfa < 0.999 else 0
+            aci = round(ilk.aci % 180) if _aci_kat_degil(ilk.aci) else 0
+            ek = []
+            if kural == "egik":
+                ek.append(f"{aci}°")
+            if saydamlik:
+                ek.append(f"%{saydamlik} saydam")
+            if kural == "egik":
+                ad = "Eğik yazı filigranı"
+                guven = "yuksek" if saydamlik else "orta"
+            elif kural == "saydam":
+                ad = "Saydam yazı filigranı"
+                ek.append(f"{round(ilk.boyut)} punto")
+                guven = "orta"
+            else:
+                ad = "Her sayfada aynı yerde tekrar eden açık renkli büyük yazı"
+                ek.append(f"{round(ilk.boyut)} punto")
+                guven = "orta"
+            sonuc.append({
+                "id": kimlik, "tur": "metin", "guven": guven, "sayfalar": sayfalar,
+                "aciklama": f"{ad}: “{metin}” ({', '.join(ek)}) — {_sayfa_metni(sayfalar)}",
+                "metin": ilk.metin, "kural": kural,
+                "aci": float(aci) if kural == "egik" else None,
+                "saydamlik": saydamlik / 100.0, "boyut": round(ilk.boyut, 1)})
+        return sonuc
+
+
+def _blok_araliklari(sahip, secilenler):
+    """Seçilen metin nesnelerini (kayıtlar) içerik akışından silmek için bayt aralıkları.
+
+    Nesne tek başına bir q…Q içindeyse tüm q…Q silinir (gs/cm dahil). Değilse yalnız
+    gösterme işleçleri silinir; böylece renk/yazı tipi durumu sonraki içeriği bozmaz.
+    """
+    ops = sahip.ops
+    secili_aralik = [(r.bt, r.et) for r in secilenler]
+    sonuc = []
+    cift = _q_ciftleri(sahip)
+    for r in secilenler:
+        ic = [(q, Q) for q, Q in cift if q < r.bt and Q > r.et]
+        sarmal = max(ic, key=lambda t: t[0]) if ic else None
+        if sarmal:
+            temiz = True
+            for j in range(sarmal[0] + 1, sarmal[1]):
+                if r.bt <= j <= r.et:
+                    continue
+                if any(b <= j <= e for b, e in secili_aralik):
+                    continue
+                if ops[j].op not in _Q_GUVENLI:
+                    temiz = False
+                    break
+            if temiz:
+                sonuc.append((ops[sarmal[0]].bas, ops[sarmal[1]].son))
+                continue
+        for i, _ in r.shows:
+            sonuc.append((ops[i].bas, ops[i].son))
+    return sonuc
 
 
 def _sayfa_metni(sayfalar):
@@ -792,6 +1246,318 @@ def _sayfa_metni(sayfalar):
     araliklar.append((bas, onceki))
     parca = [f"{a + 1}" if a == b else f"{a + 1}–{b + 1}" for a, b in araliklar]
     return ("sayfa " if len(s) == 1 else "sayfalar ") + ", ".join(parca)
+
+
+# ---------------------------------------------------------------------------
+# FreeText / Stamp açıklaması filigranları
+# ---------------------------------------------------------------------------
+
+def _damga_bilgi(doc, pno, ax, tr_metin):
+    """Büyük ve eğik (ya da saydam) FreeText/Stamp açıklaması ise özet sözlüğü, değilse None."""
+    t, alt = doc.xref_get_key(ax, "Subtype")
+    if alt not in ("/FreeText", "/Stamp"):
+        return None
+    if doc.xref_get_key(ax, "PDFAraci")[0] != "null":      # Pedefe nesnesi
+        return None
+    sayfa = doc[pno]
+    t, v = doc.xref_get_key(ax, "Rect")
+    try:
+        k = [float(s) for s in v.strip("[]").split()]
+        rect = pymupdf.Rect(*k)
+    except (ValueError, TypeError):
+        return None
+    W, H = sayfa.rect.width, sayfa.rect.height
+    if max(rect.width, rect.height) < 0.3 * min(W, H):
+        return None
+    aci, metin = 0.0, ""
+    t, ap = doc.xref_get_key(ax, "AP/N")
+    apx = _refler(ap)[0] if t == "xref" else 0
+    if apx:
+        t, mv = doc.xref_get_key(apx, "Matrix")
+        if t == "array":
+            try:
+                a, b, *_ = [float(s) for s in mv.strip("[]").split()]
+                aci += math.degrees(math.atan2(b, a))
+            except (ValueError, TypeError):
+                pass
+        try:
+            sh = _Sahip(doc, apx, False)
+            tm = _MetinTarama(doc, tr_metin.tr, sayfalar=[], formlar=False)
+            tm.tara(sh, pno, pymupdf.Matrix(1, 0, 0, -1, 0, 0), set())
+            if tm.kayitlar:
+                r = max(tm.kayitlar, key=lambda q: q.boyut)
+                metin = " ".join(q.metin for q in tm.kayitlar)
+                if _aci_kat_degil(r.aci):
+                    aci += r.aci
+        except Exception:  # noqa: BLE001
+            pass
+    t, c = doc.xref_get_key(ax, "Contents")
+    if not metin and t == "string":
+        metin = c
+    t, rv = doc.xref_get_key(ax, "Rotate")
+    if t == "int":
+        aci += float(rv)
+    t, ca = doc.xref_get_key(ax, "CA")
+    alfa = float(ca) if t in ("float", "int") else 1.0
+    egik = _aci_kat_degil(aci, 4.0)
+    if not egik and alfa >= 0.999:
+        return None
+    return {"alt": alt.lstrip("/"), "aci": aci % 180 if egik else 0.0, "alfa": alfa,
+            "metin": metin.strip(), "egik": egik}
+
+
+def _damgalar(doc, tm):
+    """{id: {"sayfalar": {pno: [xref]}, ...}}"""
+    sonuc = {}
+    for pno in range(doc.page_count):
+        for ax, _, _ in doc[pno].annot_xrefs():
+            try:
+                b = _damga_bilgi(doc, pno, ax, tm)
+            except Exception:  # noqa: BLE001
+                b = None
+            if not b:
+                continue
+            kimlik = "damga:" + hashlib.md5((b["alt"] + _norm(b["metin"])).encode("utf-8")).hexdigest()[:10]
+            s = sonuc.setdefault(kimlik, {"bilgi": b, "sayfalar": {}})
+            s["sayfalar"].setdefault(pno, []).append(ax)
+    return sonuc
+
+
+# ---------------------------------------------------------------------------
+# Elle seçilen öğeyi tüm sayfalardan silme
+# ---------------------------------------------------------------------------
+
+def _paylasim_say(doc):
+    p = {}
+    for pno in range(doc.page_count):
+        for x in doc[pno].get_contents():
+            p[x] = p.get(x, 0) + 1
+    return p
+
+
+def _yazi_olcut(doc, ornek):
+    """Örnek yazının (boyut, açı) değerleri; bulunamazsa (None, None)."""
+    hedef = _norm(ornek.get("metin", ""))
+    boyut, aci = ornek.get("boyut"), ornek.get("aci")
+    if boyut is not None and aci is not None:
+        return boyut, aci
+    u = pymupdf.Rect(ornek["u"]) if ornek.get("u") is not None else None
+    sayfalar = [ornek["sayfa"]] if ornek.get("sayfa") is not None else range(doc.page_count)
+    ilk = None
+    for pno in sayfalar:
+        try:
+            d = doc[pno].get_text("dict")
+        except Exception:  # noqa: BLE001
+            continue
+        for blok in d.get("blocks", []):
+            for satir in blok.get("lines", []) if blok.get("type") == 0 else []:
+                m = "".join(sp["text"] for sp in satir["spans"])
+                if _norm(m) != hedef or not satir["spans"]:
+                    continue
+                b = max(sp["size"] for sp in satir["spans"])
+                dx, dy = satir["dir"]
+                a = math.degrees(math.atan2(-dy, dx))
+                if u is not None and (pymupdf.Rect(satir["bbox"]) + (-2, -2, 2, 2)).contains(u):
+                    return b, a
+                if ilk is None:
+                    ilk = (b, a)
+    return ilk if ilk else (None, None)
+
+
+def _xo_ozet(doc, x):
+    try:
+        ham = doc.xref_stream_raw(x) or b""
+    except Exception:  # noqa: BLE001
+        ham = b""
+    en = doc.xref_get_key(x, "Width")[1] + "x" + doc.xref_get_key(x, "Height")[1]
+    return en + ":" + hashlib.md5(ham).hexdigest()[:16]
+
+
+def _resim_hedefi(doc, ornek):
+    x = ornek.get("xref") or (ornek.get("bilgi") or {}).get("xref") or 0
+    return x, (_xo_ozet(doc, x) if x else None)
+
+
+def _form_gez(tm, sahip, ziyaret, cikti):
+    """sahip ve ona bağlı formlar (Do ile erişilen) -> cikti listesi."""
+    cikti.append(sahip)
+    for op in sahip.ops:
+        if op.op == b"Do" and op.args:
+            ad = _ad(op.args[0])
+            x = sahip.xobject(ad) if ad else 0
+            if x and x not in ziyaret and _form_mu(tm.doc, x) and \
+                    tm.doc.xref_get_key(x, SAYFA_ANAHTARI)[0] == "null":
+                ziyaret.add(x)
+                f = tm.tr.form(x)
+                if f is not None:
+                    _form_gez(tm, f, ziyaret, cikti)
+
+
+def _cizim_esle(a, b):
+    ra, rb = pymupdf.Rect(a["u"]), pymupdf.Rect(b["u"])
+    if max(abs(ra.x0 - rb.x0), abs(ra.y0 - rb.y0), abs(ra.x1 - rb.x1), abs(ra.y1 - rb.y1)) > 1.0:
+        return False
+    da, db = a["cizim"], b["cizim"]
+    if (da.get("type") or "") != (db.get("type") or ""):
+        return False
+    for k in ("color", "fill"):
+        ca, cb = da.get(k), db.get(k)
+        if (ca is None) != (cb is None):
+            return False
+        if ca is not None and (len(ca) != len(cb) or max(abs(p - q) for p, q in zip(ca, cb)) > 0.02):
+            return False
+    return [it[0] for it in da["items"]] == [it[0] for it in db["items"]]
+
+
+def _ayni_ogeler(doc, ornek, sayfalar, uygula):
+    """Ortak yol: eşleşen öğeleri sayfa başına sayar, ``uygula`` ise siler.
+
+    Döner: (silinen_sayi, {pno: adet})
+    """
+    from . import icerik
+    sayfalar_l = _sayfa_listesi(doc, sayfalar)
+    tur = ornek.get("tur")
+    bulunan = {}
+    if not doc.is_pdf:
+        return 0, bulunan
+
+    if tur == "cizim":
+        hedef = {"u": ornek["u"], "cizim": ornek["cizim"]}
+        toplam = 0
+        for pno in sayfalar_l:
+            sayfa = doc[pno]
+            oge = icerik.ogeler(sayfa)
+            ciz = [o for o in oge if o["tur"] == "cizim"]
+            esler = [o for o in ciz if _cizim_esle(o, hedef)]
+            if not esler:
+                continue
+            if not uygula:
+                bulunan[pno] = len(esler)
+                continue
+            silinecek, n = [], 0
+            for e in esler:
+                r = pymupdf.Rect(e["u"]) + (-0.5, -0.5, 0.5, 0.5)
+                baskasi = [o for o in ciz if o not in esler and r.contains(pymupdf.Rect(o["u"]))]
+                if baskasi:
+                    continue        # başka çizimleri de silerdi: atla
+                silinecek.append(r)
+                n += 1
+            if not silinecek:
+                continue
+            for r in silinecek:
+                sayfa.add_redact_annot(r, fill=False)
+            sayfa.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE,
+                                   graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED,
+                                   text=pymupdf.PDF_REDACT_TEXT_NONE)
+            bulunan[pno] = n
+            toplam += n
+        return toplam, bulunan
+
+    tr = _Tarama(doc)
+    tm = _MetinTarama(doc, tr, sayfalar=sayfalar_l, formlar=sayfalar is None)
+    paylasim = _paylasim_say(doc) if uygula else {}
+    silme = {}          # id(sahip) -> (sahip, [aralık])
+    gorulen = set()
+
+    def ekle(sahip, aralik, pno):
+        silme.setdefault(id(sahip), (sahip, []))[1].extend(aralik)
+        bulunan[pno] = bulunan.get(pno, 0) + 1
+
+    if tur == "resim":
+        hx, hozet = _resim_hedefi(doc, ornek)
+        if not hx:
+            return 0, bulunan
+        toplam = 0
+        for pno in sayfalar_l:
+            sahipler = []
+            ziyaret = set()
+            _form_gez(tm, tm.sahip(pno), ziyaret, sahipler) if sayfalar is None else \
+                sahipler.append(tm.sahip(pno))
+            for sahip in sahipler:
+                for op in sahip.ops:
+                    if op.op != b"Do" or not op.args:
+                        continue
+                    ad = _ad(op.args[0])
+                    x = sahip.xobject(ad) if ad else 0
+                    if not x or doc.xref_get_key(x, "Subtype")[1] != "/Image":
+                        continue
+                    if x == hx or _xo_ozet(doc, x) == hozet:
+                        anahtar = (id(sahip), op.bas)
+                        if anahtar in gorulen:
+                            continue
+                        gorulen.add(anahtar)
+                        ekle(sahip, [(op.bas, op.son)], pno)
+                        toplam += 1
+    elif tur == "yazi":
+        hedef = _norm(ornek.get("metin", ""))
+        if not hedef:
+            return 0, bulunan
+        boyut, aci = _yazi_olcut(doc, ornek)
+        tm.calistir()
+        toplam = 0
+        secilen = {}
+        for r in tm.kayitlar:
+            if boyut and abs(r.boyut - boyut) > 0.1 * boyut:
+                continue
+            if aci is not None and _aci_farki_derece(r.aci, aci) > 4.0:
+                continue
+            birimler = []
+            if r.norm == hedef:
+                birimler.append(None)
+            elif len(r.shows) > 1:
+                parcalar = [_norm(m) for _, m in r.shows]
+                for a in range(len(parcalar)):
+                    s = ""
+                    for b in range(a, len(parcalar)):
+                        s += parcalar[b]
+                        if s == hedef:
+                            birimler.append((a, b))
+                            break
+                        if len(s) >= len(hedef):
+                            break
+            for u in birimler:
+                anahtar = (id(r.sahip), r.bt, u)
+                if anahtar in gorulen:
+                    continue
+                gorulen.add(anahtar)
+                bulunan[r.pno] = bulunan.get(r.pno, 0) + 1
+                toplam += 1
+                if u is None:
+                    secilen.setdefault(id(r.sahip), (r.sahip, []))[1].append(r)
+                else:
+                    ops = r.sahip.ops
+                    silme.setdefault(id(r.sahip), (r.sahip, []))[1].extend(
+                        (ops[r.shows[k][0]].bas, ops[r.shows[k][0]].son) for k in range(u[0], u[1] + 1))
+        for sid, (sahip, rs) in secilen.items():
+            silme.setdefault(sid, (sahip, []))[1].extend(_blok_araliklari(sahip, rs))
+    else:
+        return 0, bulunan
+
+    if uygula:
+        for sahip, aralik in silme.values():
+            if aralik:
+                _icerik_yaz(doc, sahip, _sil(sahip.veri, aralik), paylasim)
+    return toplam, bulunan
+
+
+def ornek_benzer_sayfalar(doc, ornek):
+    """Örnek öğenin (yazı/resim/çizim) bulunduğu sayfa numaraları (0 tabanlı, sıralı)."""
+    _, bulunan = _ayni_ogeler(doc, ornek, None, False)
+    return sorted(bulunan)
+
+
+def ayni_ogeleri_sil(doc, ornek, sayfalar=None):
+    """Elle seçilen bir PDF öğesini (``icerik.ogeler`` sözlüğü) tüm sayfalardan siler.
+
+    Yazı: aynı metni (boşluk/büyük-küçük harf, noktalama toleranslı), aynı punto (±%10)
+    ve dönüklükte olan metin nesnelerinin gösterme işleçleri içerik akışından silinir.
+    Resim: aynı görüntüye ``Do`` çağrıları silinir. Çizim: aynı dikdörtgen/renk/dolgu
+    (diğer çizimleri de kapsamayanlar) redaksiyonla silinir.
+    ``sayfalar`` verilirse yalnız o sayfalarda çalışır (Form XObject içindekilere dokunulmaz).
+    Döner: silinen öğe sayısı.
+    """
+    sayi, _ = _ayni_ogeler(doc, ornek, sayfalar, True)
+    return sayi
 
 
 def filigran_bul(doc):
@@ -826,26 +1592,58 @@ def filigran_bul(doc):
                         "aciklama": f"“{ad}” katmanındaki içerik ({_sayfa_metni(s)})"})
     N = doc.page_count
     esik = max(2, int(math.ceil(0.6 * N)))
+    tekrar_formlar = set()
     for ozet, kul in sorted(tr.xo_kullanim.items()):
         if len(kul) < esik:
             continue
         hepsi = [k for v in kul.values() for k in v]
+        resim_mi = ozet.startswith("/Image")
         egik = sum(1 for k in hepsi if k[1])
         saydam = sum(1 for k in hepsi if k[2])
-        if max(egik, saydam) * 2 < len(hepsi):
+        buyuk = sum(1 for k in hepsi if resim_mi and k[3] >= 0.35)
+        maskeli = sum(1 for k in hepsi if resim_mi and (k[4] or k[2]) and k[3] >= 0.08)
+        if max(egik, saydam, buyuk, maskeli) * 2 < len(hepsi):
             continue
         ozellik = []
+        if buyuk * 2 >= len(hepsi):
+            ozellik.append("sayfayı kaplayan")
         if egik * 2 >= len(hepsi):
             ozellik.append("döndürülmüş")
         if saydam * 2 >= len(hepsi):
             ozellik.append("yarı saydam")
-        tur = "resim" if ozet.startswith("/Image") else "çizim (Form)"
+        elif maskeli * 2 >= len(hepsi):
+            ozellik.append("saydam maskeli")
+        tur = "resim" if resim_mi else "çizim (Form)"
         s = sorted(kul)
+        guclu = (egik * 2 >= len(hepsi)) + (saydam * 2 >= len(hepsi) or maskeli * 2 >= len(hepsi)) \
+            + (buyuk * 2 >= len(hepsi))
+        for k in hepsi:
+            tekrar_formlar.add(k[0])
         adaylar.append({
             "id": f"xobj:{ozet.split(':', 1)[1]}", "tur": "tekrar",
-            "guven": "orta" if len(ozellik) == 2 else "dusuk", "sayfalar": s,
+            "guven": "orta" if guclu >= 2 else "dusuk", "sayfalar": s,
             "aciklama": (f"Sayfaların çoğunda tekrar eden {' ve '.join(ozellik)} {tur} "
                          f"({_sayfa_metni(s)}) — logo olabilir, dikkat")})
+    # işaretsiz metin filigranları (içerik akışından)
+    tm = _MetinTarama(doc, tr, atla_formlar=tekrar_formlar).calistir().isaretle()
+    adaylar += tm.adaylar()
+    # büyük ve eğik FreeText/Stamp açıklamaları
+    for kimlik, d in sorted(_damgalar(doc, tm).items()):
+        b = d["bilgi"]
+        s = sorted(d["sayfalar"])
+        ek = []
+        if b["egik"]:
+            ek.append(f"{round(b['aci'])}°")
+        if b["alfa"] < 0.999:
+            ek.append(f"%{round((1 - b['alfa']) * 100)} saydam")
+        metin = b["metin"] if len(b["metin"]) <= 40 else b["metin"][:39] + "…"
+        adaylar.append({
+            "id": kimlik, "tur": "damga", "guven": "orta" if b["egik"] else "dusuk", "sayfalar": s,
+            "aciklama": (f"Büyük {'eğik ' if b['egik'] else ''}{b['alt']} açıklaması"
+                         + (f": “{metin}”" if metin else "")
+                         + (f" ({', '.join(ek)})" if ek else "") + f" — {_sayfa_metni(s)}"),
+            "metin": b["metin"], "aci": b["aci"] if b["egik"] else None,
+            "saydamlik": round(1 - b["alfa"], 2) if b["alfa"] < 0.999 else 0.0})
     return adaylar
 
 
@@ -907,7 +1705,20 @@ def filigran_kaldir(doc, adaylar):
     sec_artifact = "artifact" in secili
     sec_ocg = {int(s.split(":", 1)[1]) for s in secili if s.startswith("ocg:")}
     sec_ozet = {s.split(":", 1)[1] for s in secili if s.startswith("xobj:")}
+    sec_metin = {s for s in secili if s.startswith("metin:")}
+    sec_damga = {s for s in secili if s.startswith("damga:")}
     sayi = 0
+    metin_kayit = {}
+    if sec_metin:
+        tm = _MetinTarama(doc, tr).calistir().isaretle()
+        for r in tm.kayitlar:
+            if r.kural and r.id in sec_metin:
+                metin_kayit.setdefault(id(r.sahip), []).append(r)
+    if sec_damga:
+        for kimlik, d in _damgalar(doc, _MetinTarama(doc, tr, sayfalar=[])).items():
+            if kimlik in sec_damga:
+                for pno, xler in d["sayfalar"].items():
+                    sayi += _aciklama_sil(doc, doc[pno], xler)
 
     # b) açıklamalar
     if "aciklama" in secili:
@@ -954,7 +1765,14 @@ def filigran_kaldir(doc, adaylar):
                 araliklar.append((op.bas, op.son))
                 if neden == "pedefe":
                     pedefe_adlar.setdefault(pno, set()).add(ad)
-        if not araliklar:
+        metin_ar, metin_say = [], 0
+        if id(sahip) in metin_kayit:
+            tekil = {}
+            for r in metin_kayit[id(sahip)]:
+                tekil[r.bt] = r
+            metin_say = len(tekil)
+            metin_ar = _blok_araliklari(sahip, list(tekil.values()))
+        if not araliklar and not metin_ar:
             continue
         # iç içe aralıkları tek say
         araliklar.sort()
@@ -963,8 +1781,8 @@ def filigran_kaldir(doc, adaylar):
             if dis and b >= dis[-1][0] and s <= dis[-1][1]:
                 continue
             dis.append((b, s))
-        sayi += len(dis)
-        _icerik_yaz(doc, sahip, _sil(sahip.veri, dis), paylasim)
+        sayi += len(dis) + metin_say
+        _icerik_yaz(doc, sahip, _sil(sahip.veri, dis + metin_ar), paylasim)
 
     if sec_pedefe:
         for pno in tr.pedefe:
