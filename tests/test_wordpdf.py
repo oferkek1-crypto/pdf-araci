@@ -69,7 +69,8 @@ def docx_yolu(tmp_path):
 def _spanlar(page):
     for blok in page.get_text("dict")["blocks"]:
         for ln in blok.get("lines", []):
-            yield from ln["spans"]
+            for sp in ln["spans"]:
+                yield dict(sp, text=sp["text"].replace("\xa0", " "))  # Windows yazı tiplerinde U+00A0
 
 
 def test_docx_dahili(docx_yolu, tmp_path):
