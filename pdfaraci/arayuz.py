@@ -48,11 +48,38 @@ SURUKLEMELI = {"metinsec", "metin", "duzenle", "fosforlu", "kalem", "sekil", "be
 CIZGI_ALT = ("cizgi", "kesikcizgi", "ok", "ciftok")
 WORD_UZANTILARI = (".docx", ".doc", ".rtf", ".odt", ".txt")
 
+# Araçların fare üstüne gelince çıkan açıklamaları (balon)
+ARAC_BALON = {
+    "sec": "Sayfadaki bir nesneye ya da PDF'nin kendi yazı, şekil ve resmine tıkla. Sürükleyerek taşı, köşe "
+           "noktalarından boyutlandır, çift tıklayıp düzenle. Silmek için Del, kilitlemek için Ctrl+Shift+L.",
+    "metinsec": "Sayfada bir alan çiz: içindeki yazı panoya kopyalanır. Sonra Ctrl+V ile istediğin yere "
+                "yapıştırabilirsin.",
+    "metin": "Sayfaya tıkla ya da bir alan çizerek yeni yazı ekle. Yazı tipi, boyut, renk, hizalama ve opaklık "
+             "ayarlanır. Eklenen kutuyu sonra sürükleyerek taşıyabilir, çift tıklayarak düzenleyebilirsin.",
+    "duzenle": "PDF'deki hazır bir yazıya tıkla (ya da çevresine alan çiz): düzenleme penceresi açılır. "
+               "Değiştirip Tamam dersen yazı yeni haliyle yerine yazılır ve taşınabilir hale gelir.",
+    "fosforlu": "Yazıların üstünden sürükle: sözcükler fosforlu renkle işaretlenir. Yanındaki ok ile altını çizme, "
+                "üstünü çizme, dalgalı çizgi ya da serbest fosforlu seçebilirsin. Renk ve kalınlık alt çubukta.",
+    "kalem": "Fareyle serbest çizim yap. Renk, kalınlık ve opaklık alt çubukta ayarlanır.",
+    "sekil": "Çizgi, ok, dikdörtgen, daire, üçgen, yıldız gibi şekiller çiz. Yanındaki ok ile türünü seç. "
+             "Shift tuşu çizgiyi düzleştirir, şekli kare ya da daire yapar.",
+    "beyaz": "Bir alan çiz: altındaki yazı sayfadan gerçekten silinir ve alan beyazla örtülür. Gizli bilgileri "
+             "kapatmak için kullanılır.",
+    "resim": "Sayfaya resim ekle: bir alan çiz ya da tıkla, sonra dosyayı seç. Resim taşınır ve boyutlandırılır. "
+             "Ctrl+V ile panodaki resmi de yapıştırabilirsin.",
+    "imza": "Fareyle imzanı çiz, sonra sayfada yerini seç. Bu görünür bir imza resmidir. Kriptografik dijital "
+            "imza (e-imza) için Dosya → Dijital imzala'yı kullan.",
+    "not": "Sayfaya tıkla ve yapışkan not yaz. Notun simgesinin üstüne gelince yazı okunur.",
+    "silgi": "Eklediğin bir nesneye (metin kutusu, şekil, resim, not) tıkla: silinir. PDF'nin kendi içeriğini "
+             "silmek için Seç / Taşı ile seçip Del'e bas.",
+}
+
 VARSAYILAN_STIL = {
     "kalem": {"renk": [0.05, 0.28, 0.63], "kalinlik": 2.0, "saydam": 1.0},
     "sekil": {"renk": [0.78, 0.16, 0.16], "dolgu": None, "kalinlik": 2.0, "kesik": "duz",
               "uc1": "yok", "uc2": "kapali", "saydam": 1.0, "doku": "duz"},
     "fosforlu": {"renk": [1, 1, 0], "kalinlik": 14.0, "saydam": 0.45},
+    "nesne": {"saydam": 1.0},
 }
 
 
@@ -231,7 +258,7 @@ class SayfaWidget(QtWidgets.QWidget):
                 p.setBrush(Qt.NoBrush)
                 p.drawRect(_qr(C.gorsel_kutu(page, o), z))
         for o, kalin in ((self.uzerindeki, 1.0), (self._icerik_secim(), 1.8)):
-            if o is None or self.pencere.arac != "sec" or (self.s and self.s["mod"] == "tasi"):
+            if o is None or self.pencere.arac not in ("sec", "duzenle") or (self.s and self.s["mod"] == "tasi"):
                 continue
             q = _qr(C.gorsel_kutu(page, o), z).adjusted(-2, -2, 2, 2)
             p.setPen(QtGui.QPen(turuncu, kalin, Qt.DashLine))
@@ -372,6 +399,9 @@ class SayfaWidget(QtWidgets.QWidget):
         if ev.button() != Qt.LeftButton:
             return
         arac = pc.arac
+        if pc.eimza_ayar:  # e-imza alanı çiziliyor
+            self.s = {"mod": "olustur", "bas": pos, "son": pos, "noktalar": [pos]}
+            return
         if arac == "sec":
             for ad, t in self._tutamaclar():
                 if t.contains(pos):
@@ -425,6 +455,16 @@ class SayfaWidget(QtWidgets.QWidget):
     def mouseMoveEvent(self, ev):
         pos = olay_konumu(ev)
         if self.s is None:
+            if self.pencere.arac == "duzenle":
+                o = self.icerik_noktada(pos)
+                yeni = o if (o is not None and o["tur"] == "yazi") else None
+                if N.noktadaki(self.pencere.doc, self.no, self.pt(pos), tolerans=self._tol()) is not None:
+                    yeni = None
+                if (yeni is None) != (self.uzerindeki is None) or (yeni is not None and self.uzerindeki is not None
+                                                                     and yeni["u"] != self.uzerindeki["u"]):
+                    self.uzerindeki = yeni
+                    self.update()
+                self.setCursor(Qt.IBeamCursor if yeni is not None else Qt.ArrowCursor)
             if self.pencere.arac == "sec":
                 xr = N.noktadaki(self.pencere.doc, self.no, self.pt(pos), tolerans=self._tol())
                 yeni = None if xr is not None else self.icerik_noktada(pos)
@@ -484,6 +524,9 @@ class SayfaWidget(QtWidgets.QWidget):
         b = self._kisitla(a, pos)
         r = pymupdf.Rect(self.pt(a), self.pt(b))
         r.normalize()
+        if pc.eimza_ayar:
+            pc.eimza_alan_secildi(self.no, r, self.pt(a))
+            return
         pc.olustur(self.no, r, self.pt(a), self.pt(b), [self.pt(q) for q in s["noktalar"]])
 
     def mouseDoubleClickEvent(self, ev):
@@ -536,7 +579,11 @@ class SayfaWidget(QtWidgets.QWidget):
                 if o["tur"] == "yazi":
                     menu.addAction("Yazıyı düzenle…", lambda: pc.icerik_duzenle(self.no, o))
                 menu.addAction("Düzenlenebilir nesneye çevir", lambda: pc.icerik_cevir(self.no, o))
+                menu.addAction(B.ikon("kilit"), "Düzenlenebilir yap ve konumunu kilitle",
+                               lambda: pc.icerik_kilitle(self.no, o))
                 menu.addAction("Sil", lambda: pc.icerik_sil(self.no, o))
+                menu.addAction("Bunu tüm sayfalardan sil (filigran / tekrar eden öğe)",
+                               lambda: pc.icerik_tum_sayfalardan_sil(self.no, o))
                 menu.addSeparator()
         page = pc.doc[self.no]
         nokta = self.pt(pos)
@@ -594,6 +641,8 @@ class AnaPencere(QtWidgets.QMainWindow):
         self.nesneleri_goster = False
         self.kilavuz = 0
         self.imza_veri = None
+        self.eimza_ayar = None  # e-imza alanı seçilmeyi bekliyor
+        self.imzali_belge = False
         self.arama_sonuclari, self.arama_indeks, self.arama_metni = [], -1, ""
         self.onerilen_ad = None
         self._kucuk_sira = []
@@ -678,6 +727,9 @@ class AnaPencere(QtWidgets.QMainWindow):
         self.a_ayristir = E("Bu sayfayı nesnelere ayır…", self.sayfayi_ayristir,
                             ipucu="Sayfadaki tüm şekil ve resimleri taşınabilir, düzenlenebilir nesnelere çevirir")
         self.a_wordpdf = E("Word belgesini PDF'ye çevir…", self.word_pdf_cevir, "Ctrl+Shift+D", ikon="word")
+        self.a_eimza = E("Dijital imzala (e-imza)…", self.e_imza, "Ctrl+Shift+I", ikon="eimza")
+        self.a_eimza.setIconText("E-imza")
+        self.a_dogrula = E("İmzaları doğrula…", self.imzalari_dogrula)
         self.a_filigran = E("Filigran ekle…", self.filigran_ekle, ikon="filigran")
         self.a_filigran_kaldir = E("Filigranı kaldır…", self.filigran_kaldir)
 
@@ -719,6 +771,7 @@ class AnaPencere(QtWidgets.QMainWindow):
         self.son_menu = m.addMenu("Son açılanlar")
         self.son_menu.aboutToShow.connect(self._son_menu_doldur)
         self._menu_doldur(m, (None, self.a_kaydet, self.a_farkli, self.a_duz, self.a_sifreli, self.a_kucult,
+                              None, self.a_eimza, self.a_dogrula,
                               None, self.a_word, self.a_metin_aktar, self.a_resme, None, self.a_yazdir,
                               None, self.a_bilgi, self.a_kapat, self.a_cikis))
         m = mb.addMenu("Dü&zen")
@@ -792,7 +845,7 @@ class AnaPencere(QtWidgets.QMainWindow):
         tb.addWidget(self.sayfa_toplam)
         tb.addSeparator()
         self.a_filigran.setIconText("Filigran")
-        for a in (self.a_birlestir, self.a_bol, self.a_ayikla, self.a_word, self.a_filigran):
+        for a in (self.a_birlestir, self.a_bol, self.a_ayikla, self.a_word, self.a_filigran, self.a_eimza):
             tb.addAction(a)
         bosluk = QtWidgets.QWidget()
         bosluk.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Preferred)
@@ -828,13 +881,13 @@ class AnaPencere(QtWidgets.QMainWindow):
             a = QAction(B.ikon(ikonlar[anahtar]), etiket, self)
             a.setCheckable(True)
             k = kisayollar.get(anahtar)
-            a.setToolTip(f"{etiket}{f' ({k})' if k else ''}: {ipucu}")
-            a.setStatusTip(ipucu)
-            a.triggered.connect(lambda _=False, k=anahtar: self.arac_sec(k))
+            self._balon(a, etiket, ARAC_BALON[anahtar] + (" Tekrar basınca araç kapanır." if anahtar != "sec" else ""),
+                        k, durum=ipucu)
+            a.triggered.connect(lambda _=False, k=anahtar: self._arac_degistir(k))
             self.arac_grubu.addAction(a)
             self.arac_eylem[anahtar] = a
             if k:
-                QShortcut(QtGui.QKeySequence(k), self, activated=lambda k=anahtar: self.arac_sec(k))
+                QShortcut(QtGui.QKeySequence(k), self, activated=lambda k=anahtar: self._arac_degistir(k))
             if anahtar in ("fosforlu", "sekil"):
                 altlar = FOSFORLU_ALT if anahtar == "fosforlu" else SEKIL_ALT
                 dugme = QtWidgets.QToolButton()
@@ -855,6 +908,9 @@ class AnaPencere(QtWidgets.QMainWindow):
                 tb2.addAction(a)
         self.arac_eylem["sec"].setChecked(True)
         tb2.addSeparator()
+        self.a_kilit.setText("Kilitle")
+        self.a_kilit.setToolTip("")
+        tb2.addAction(self.a_kilit)
         for a in (self.a_sol, self.a_sag):
             tb2.addAction(a)
 
@@ -874,7 +930,7 @@ class AnaPencere(QtWidgets.QMainWindow):
         self.w_saydam = QtWidgets.QSpinBox()
         self.w_saydam.setRange(10, 100)
         self.w_saydam.setSuffix(" %")
-        self.w_saydam.setToolTip("Örtücülük (100 = tam)")
+        self.w_saydam.setToolTip("Opaklık (100 = tamamen görünür, düşürdükçe silikleşir)")
         self.w_doku = B.DokuKutusu()
         self.w_sekil = QtWidgets.QComboBox()
         self.w_sekil.setToolTip("Seçili şeklin biçimini değiştir")
@@ -886,7 +942,7 @@ class AnaPencere(QtWidgets.QMainWindow):
         for ad, w, et in (("renk", self.w_renk, None), ("dolgu", self.w_dolgu, None),
                           ("kalinlik", self.w_kalin, "Fırça:"), ("kesik", self.w_kesik, "Çizgi:"),
                           ("uc1", self.w_uc1, "Uçlar:"), ("uc2", self.w_uc2, None),
-                          ("saydam", self.w_saydam, "Örtücülük:"), ("doku", self.w_doku, "Doku:"),
+                          ("saydam", self.w_saydam, "Opaklık:"), ("doku", self.w_doku, "Doku:"),
                           ("sekil", self.w_sekil, None)):
             eylemler = []
             if et:
@@ -899,7 +955,7 @@ class AnaPencere(QtWidgets.QMainWindow):
             b.setFixedSize(22, 22)
             b.setStyleSheet(f"QToolButton{{background:{h};border:1px solid #777;}}"
                             f"QToolButton:hover{{border:2px solid #000;}}")
-            b.setToolTip("Fosforlu renk")
+            b.setToolTip("<p><b>Hızlı fosforlu renk</b><br>Tek tıkla fosforlu kalemin rengini bu renge çevirir.</p>")
             b.clicked.connect(lambda _=False, h=h: self._stil_degisti("renk", B.hex_rgb(h)))
             self.hizli_eylem.append(tb3.addWidget(b))
         self.w_renk.degisti.connect(lambda v: self._stil_degisti("renk", v))
@@ -954,7 +1010,66 @@ class AnaPencere(QtWidgets.QMainWindow):
         self.durum = self.statusBar()
         self.durum_etiket = QtWidgets.QLabel()
         self.durum.addPermanentWidget(self.durum_etiket)
+        self._balonlari_kur()
         self._stil_cubugu_guncelle()
+
+    def _balonlari_kur(self):
+        """Araç çubuklarındaki her düğme ve kutu için 'ne işe yarar' balonu."""
+        B_ = self._balon
+        B_(self.a_yeni, "Yeni PDF", "Boş ya da çizgili/kareli sayfalardan, istediğin boyut ve sütun düzeniyle yeni "
+           "bir PDF oluşturur. Metin yapıştırırsan sayfalara kendiliğinden akar.", "Ctrl+N")
+        B_(self.a_ac, "PDF aç", "Bilgisayarından bir PDF dosyası açar. Dosyayı pencereye sürükleyip bırakarak da "
+           "açabilirsin.", "Ctrl+O")
+        B_(self.a_kaydet, "Kaydet", "Yaptığın değişiklikleri dosyaya kaydeder. Eklediğin metin kutuları, şekiller "
+           "ve resimler dosyayı sonra açınca da taşınabilir kalır.", "Ctrl+S")
+        B_(self.a_geri, "Geri al", "Son yaptığın işlemi geri alır (30 adıma kadar).", "Ctrl+Z")
+        B_(self.a_ileri, "Yinele", "Geri aldığın işlemi yeniden uygular.", "Ctrl+Y")
+        B_(self.a_birlestir, "PDF birleştir", "Birkaç PDF'yi ve resmi sırayla tek bir PDF'de birleştirir. "
+           "Dosyaları sürükleyerek sıralayabilirsin.", "Ctrl+M")
+        B_(self.a_bol, "PDF böl", "Açık PDF'yi her sayfa ayrı, her N sayfada bir ya da belirlediğin sayfa "
+           "aralıklarına göre ayrı dosyalara böler.")
+        B_(self.a_ayikla, "Sayfa ayıkla", "Soldaki küçük resimlerden seçtiğin sayfaları yeni bir PDF olarak "
+           "kaydeder. Birden çok sayfa seçmek için Ctrl ya da Shift ile tıkla.", "Ctrl+E")
+        B_(self.a_word, "Word'e aktar", "PDF'yi Word belgesi olarak kaydeder (.docx, .doc, .rtf, .odt…). "
+           "Düzenlenebilir metin ya da sayfanın birebir görüntüsü olarak aktarabilirsin.", "Ctrl+Shift+W")
+        B_(self.a_filigran, "Filigran", "Sayfalara \"GİZLİ\", \"TASLAK\" gibi bir yazı ya da resim filigranı "
+           "ekler. Önizlemeyi görerek açı, konum ve opaklık ayarlanır. Kaldırmak için Araçlar menüsünü kullan.")
+        B_(self.a_eimza, "E-imza", "Belgeyi sertifikanla dijital olarak imzalar (kriptografik imza). Belgenin "
+           "sonradan değişip değişmediğini ve kimin imzaladığını gösterir; Adobe Acrobat gibi okuyucular doğrular. "
+           "Sertifikan yoksa burada oluşturabilirsin.", "Ctrl+Shift+I")
+        B_(self.a_sol, "Sola döndür", "Seçili sayfaları 90° sola çevirir. Sayfa seçmek için soldaki küçük "
+           "resimlere tıkla.", "Ctrl+L")
+        B_(self.a_sag, "Sağa döndür", "Seçili sayfaları 90° sağa çevirir.", "Ctrl+R")
+        B_(self.a_kilit, "Kilitle / kilidi aç", "Seçili nesnenin konumunu kilitler: kilitliyken taşınamaz, "
+           "boyutlanamaz ve silinemez. PDF'nin kendi yazı ya da şeklini seçtiysen önce düzenlenebilir yapılır, "
+           "sonra kilitlenir. Kilitliyken tekrar basarsan kilit açılır.", "Ctrl+Shift+L")
+        B_(self.zoom_kutu, "Yakınlaştırma", "Sayfanın ne kadar büyük görüneceğini seç ya da yaz (örn. %125). "
+           "\"Genişlik\" sayfayı pencereye sığdırır. Ctrl + fare tekerleği de yakınlaştırır.")
+        B_(self.sayfa_kutu, "Sayfa numarası", "Gitmek istediğin sayfanın numarasını yaz ve Enter'a bas.")
+        B_(self.arama, "Belgede ara", "Aranacak sözcüğü yaz ve Enter'a bas. Bulunanlar turuncu işaretlenir. "
+           "Sonraki sonuç için F3, önceki için Shift+F3.", "Ctrl+F")
+        for b in self.findChildren(QtWidgets.QToolButton):
+            if b.text() == "−":
+                B_(b, "Uzaklaştır", "Sayfayı küçültür.", "Ctrl+-")
+            elif b.text() == "+":
+                B_(b, "Yakınlaştır", "Sayfayı büyütür.", "Ctrl++")
+            elif b.text() == "▲":
+                B_(b, "Önceki sonuç", "Aramada bir önceki bulunan yere gider.", "Shift+F3")
+            elif b.text() == "▼":
+                B_(b, "Sonraki sonuç", "Aramada bir sonraki bulunan yere gider.", "F3")
+        B_(self.w_renk, "Renk", "Çizgi, kalem ya da fosforlu kalemin rengi. 6 paletten 20 renk seçebilir ya da "
+           "\"Diğer renk\" ile kendi rengini belirleyebilirsin. Nesne seçiliyse onun rengi değişir.")
+        B_(self.w_dolgu, "Dolgu rengi", "Şeklin içini boyayan renk. \"Renk yok\" dersen içi boş kalır.")
+        B_(self.w_kalin, "Fırça kalınlığı", "Çizginin ya da fırçanın kalınlığı (nokta cinsinden). "
+           "Listeden seçebilir ya da kendi değerini yazabilirsin.")
+        B_(self.w_kesik, "Çizgi tipi", "Düz, kesikli, uzun kesikli, noktalı ya da kesik-nokta çizgi seç.")
+        B_(self.w_uc1, "Başlangıç ucu", "Çizginin başlangıcına ok ucu, daire, kare gibi bir uç ekler.")
+        B_(self.w_uc2, "Bitiş ucu", "Çizginin bitişine ok ucu, daire, kare gibi bir uç ekler.")
+        B_(self.w_saydam, "Opaklık", "100 tamamen görünür demektir. Düşürdükçe nesne silikleşir ve altındaki "
+           "yazı ya da resim görünür. Metin kutusu, resim, şekil ve çizimler için çalışır.")
+        B_(self.w_doku, "Doku", "Şeklin içini çizgili, kareli, çapraz ya da noktalı bir desenle doldurur.")
+        B_(self.w_sekil, "Şekli değiştir", "Seçili şeklin biçimini (dikdörtgen, elips, üçgen, yıldız, balon…) "
+           "değiştirir; renk ve kontur korunur.")
 
     # ---------- olaylar ----------
     def eventFilter(self, nesne, ev):
@@ -1015,6 +1130,9 @@ class AnaPencere(QtWidgets.QMainWindow):
                 self.nesne_tasi(self.secim[0], self.secim[1], dx, dy)
                 return
             if k == Qt.Key_Escape:
+                if self.eimza_ayar:
+                    self.eimza_ayar = None
+                    self.durum.showMessage("E-imza iptal edildi.", 4000)
                 self.sec(None, None)
                 self.arac_sec("sec")
                 return
@@ -1072,6 +1190,8 @@ class AnaPencere(QtWidgets.QMainWindow):
             return "kalem", spec
         if tur in ("cizgi", "dikdortgen", "elips", "cokgen", "kalem", "vektor"):
             return "sekil", spec
+        if tur in ("metin", "resim"):
+            return "nesne", spec
         return None, spec
 
     @staticmethod
@@ -1094,6 +1214,7 @@ class AnaPencere(QtWidgets.QMainWindow):
             st = self._spec_stili(spec)
             kaynak = dict(self.stil[aile], **{k: v for k, v in st.items() if k in self.stil[aile]})
             baslik = "Seçili nesne:" + (" 🔒" if spec.get("kilitli") else "")
+            self.a_kilit.setText("Kilidi aç" if spec.get("kilitli") else "Kilitle")
         else:
             spec = None
             aile = self.stil_ailesi()
@@ -1102,7 +1223,7 @@ class AnaPencere(QtWidgets.QMainWindow):
                 baslik = {"kalem": "Kalem:", "sekil": "Şekil:", "fosforlu": "Fosforlu:"}[aile]
         gorunur = set()
         if kaynak is not None:
-            gorunur = {"renk", "saydam"}
+            gorunur = {"renk", "saydam"} if aile != "nesne" else {"saydam"}
             alt = self.alt_arac() if spec is None else None
             if aile in ("kalem", "sekil") or (aile == "fosforlu" and (alt == "serbest" or
                                                                     (spec and spec["tur"] == "kalem"))):
@@ -1131,6 +1252,8 @@ class AnaPencere(QtWidgets.QMainWindow):
             self.w_saydam.blockSignals(False)
         else:
             self.stil_etiket.setText(ARACLAR.get(self.arac, ("", ""))[1])
+            if not (self.icerik_secim and self.doc is not None):
+                self.a_kilit.setText("Kilitle")
         for ad, eylemler in self.stil_eylem.items():
             for e in eylemler:
                 e.setVisible(ad in gorunur)
@@ -1196,10 +1319,19 @@ class AnaPencere(QtWidgets.QMainWindow):
             if not doc.authenticate(sifre):
                 self.hata("Şifre yanlış.")
         self._belge_yukle(doc, yol, sifre)
+        try:
+            from . import eimza
+            self.imzali_belge = eimza.imzali_mi(yol)
+        except Exception:  # noqa: BLE001
+            self.imzali_belge = False
+        if self.imzali_belge:
+            self.durum.showMessage("Bu belge dijital imzalı. Düzenleyip kaydedersen imza geçersiz olur.", 10000)
 
     def _belge_yukle(self, doc, yol, sifre=None, degisti=False, onerilen=None):
         self.doc, self.yol, self.sifre, self.degisti = doc, yol, sifre, degisti
         self.onerilen_ad = onerilen
+        self.imzali_belge = False
+        self.eimza_ayar = None
         self.geri.clear()
         self.ileri.clear()
         self.arama_sonuclari = []
@@ -1259,6 +1391,11 @@ class AnaPencere(QtWidgets.QMainWindow):
         return self._kaydet_yol(self.yol, self.sifre)
 
     def _kaydet_yol(self, yol, sifre=None):
+        if self.imzali_belge and self.degisti and yol == self.yol:
+            if not self.evet_mi("Bu belge dijital imzalı. Değişikliklerle kaydedersen imza geçersiz olur.\n\n"
+                                "Yine de kaydedilsin mi? (Farklı bir dosya adıyla kaydetmek imzalı özgün "
+                                "dosyayı korur.)"):
+                return False
         try:
             I.kaydet(self.doc, yol, sifre)
         except Exception as e:  # noqa: BLE001
@@ -1266,6 +1403,7 @@ class AnaPencere(QtWidgets.QMainWindow):
             return False
         self.yol = yol
         self.degisti = False
+        self.imzali_belge = False
         self._son_ekle(yol)
         self._durum_guncelle()
         self.durum.showMessage(f"Kaydedildi: {yol}", 5000)
@@ -1499,8 +1637,10 @@ class AnaPencere(QtWidgets.QMainWindow):
         if self.secim:
             pno, xr = self.secim
             self.nesne_kilitle(pno, xr, not N.kilitli_mi(self.doc, pno, xr))
+        elif self.icerik_secim:
+            self.icerik_kilitle(*self.icerik_secim)
         else:
-            self.durum.showMessage("Önce bir nesne seç (Seç / Taşı aracı).", 4000)
+            self.durum.showMessage("Önce Seç / Taşı aracıyla bir nesneye (şekil, yazı, resim) tıkla.", 5000)
 
     def sayfa_kilitle(self, durum):
         if self.doc is None:
@@ -1543,6 +1683,96 @@ class AnaPencere(QtWidgets.QMainWindow):
         self._belge_yukle(doc, None, degisti=True, onerilen=hedef)
         ad = {"word": "Microsoft Word", "libreoffice": "LibreOffice"}.get(yontem, "Pedefe'nin kendi dönüştürücüsü")
         self.durum.showMessage(f"Dönüştürüldü ({ad} ile). Kaydetmek için Ctrl+S.", 10000)
+
+    def e_imza(self):
+        if self.doc is None:
+            return
+        if self.sifre:
+            self.hata("Parola korumalı PDF imzalanamaz. Önce belgenin parolasını kaldırıp kaydet.")
+            return
+        d = D.EImzaDiyalog(self, imza_resmi_var=bool(self.imza_veri))
+        if not exec_(d):
+            return
+        ayar = d.sonuc()
+        if ayar["gorunur"]:
+            self.eimza_ayar = ayar
+            self.arac_sec("sec")
+            for w in self.sayfalar:
+                w.setCursor(Qt.CrossCursor)
+            self.durum.showMessage("İmzanın görüneceği alanı sayfada sürükleyerek çiz (ya da imza yerine tıkla). "
+                                   "Vazgeçmek için Esc.", 0)
+        else:
+            self._eimza_calistir(ayar, None)
+
+    def eimza_alan_secildi(self, pno, r, tik_noktasi):
+        ayar, self.eimza_ayar = self.eimza_ayar, None
+        for w in self.sayfalar:
+            w.setCursor(Qt.ArrowCursor)
+        self.durum.clearMessage()
+        if r.width < 30 or r.height < 18:  # yalnız tıklandı: varsayılan boyut
+            r = pymupdf.Rect(tik_noktasi.x, tik_noktasi.y, tik_noktasi.x + 220, tik_noktasi.y + 70)
+        sayfa = self.doc[pno].rect
+        r = r & pymupdf.Rect(0, 0, sayfa.width, sayfa.height)
+        self._eimza_calistir(ayar, (pno, r))
+
+    def _eimza_calistir(self, ayar, yer):
+        from . import eimza
+        gorunur = None
+        if yer is not None:
+            gorunur = {"sayfa": yer[0], "rect": tuple(yer[1]),
+                       "resim": self.imza_veri if ayar["resimli"] else None}
+        try:
+            with self._bekle():
+                veri = self.doc.tobytes()
+                sonuc = eimza.imzala(veri, None, ayar["pfx"], ayar["sifre"], gorunur=gorunur,
+                                     neden=ayar["neden"], yer=ayar["yer"], iletisim=ayar["iletisim"])
+        except Exception as e:  # noqa: BLE001
+            self.hata(f"İmzalanamadı:\n{e}")
+            return
+        yol = self._kaydet_yolu_sor("İmzalı PDF'yi kaydet", "_imzali")
+        if not yol:
+            return
+        try:
+            gecici = yol + ".tmp_kayit"
+            with open(gecici, "wb") as f:
+                f.write(sonuc["bayt"])
+            os.replace(gecici, yol)
+        except OSError as e:
+            self.hata(f"Kaydedilemedi:\n{e}")
+            return
+        self.degisti = False
+        self.ac(yol)
+        self.bilgi(f"Belge dijital olarak imzalandı ve kaydedildi:\n{yol}\n\nİmzalayan: {sonuc['imzalayan']}\n"
+                   "İmzadan sonra belgeyi düzenlersen imza geçersiz olur.", dosya=yol)
+
+    def imzalari_dogrula(self):
+        if self.doc is None:
+            return
+        from . import eimza
+        if self.yol and not self.degisti and os.path.isfile(self.yol):
+            kaynak = self.yol
+        else:
+            kaynak = self.doc.tobytes()
+        try:
+            with self._bekle():
+                liste = eimza.dogrula(kaynak)
+        except Exception as e:  # noqa: BLE001
+            self.hata(f"Doğrulanamadı:\n{e}")
+            return
+        if not liste:
+            self.bilgi("Bu belgede dijital imza yok.", baslik="İmza doğrulama")
+            return
+        satir = []
+        for i in liste:
+            ok = i["butunluk"] and i["imza_gecerli"]
+            tarih = i["tarih"].strftime("%d.%m.%Y %H:%M") if i.get("tarih") else "-"
+            satir.append(
+                f"<p><b>{'✔' if ok else '✘'} {i['imzalayan']}</b> — {tarih}<br>"
+                f"Belge imzadan sonra değişmedi: <b>{'evet' if i['butunluk'] else 'HAYIR (değişmiş)'}</b><br>"
+                f"İmza geçerli: <b>{'evet' if i['imza_gecerli'] else 'HAYIR'}</b> · "
+                f"Sertifika güvenilir: <b>{'evet' if i['guvenilir'] else 'doğrulanamadı'}</b><br>"
+                f"<small>{i.get('aciklama', '')}</small></p>")
+        self.bilgi("".join(satir), baslik="İmza doğrulama")
 
     def filigran_ekle(self):
         if self.doc is None:
@@ -1609,6 +1839,38 @@ class AnaPencere(QtWidgets.QMainWindow):
             xr = C.cevir(self.doc, pno, oge)
             return N.tasi(self.doc, pno, xr, dx, dy)
         self._nesne_islemi(fn, pno)
+
+    def icerik_kilitle(self, pno, oge):
+        """PDF nesnesini düzenlenebilir yapar ve konumunu kilitler."""
+        self.icerik_secim = None
+
+        def fn():
+            xr = C.cevir(self.doc, pno, oge)
+            return N.kilitle(self.doc, pno, xr, True)
+        xr = self._nesne_islemi(fn, pno)
+        if xr is not None:
+            self.durum.showMessage("Nesne düzenlenebilir yapıldı ve konumu kilitlendi. Kilidi açmak için sağ tık "
+                                   "ya da Ctrl+Shift+L.", 8000)
+
+    def icerik_tum_sayfalardan_sil(self, pno, oge):
+        """Aynı öğeyi (filigran, tekrar eden logo ya da yazı) tüm sayfalardan siler."""
+        from . import filigran
+        try:
+            sayfalar = filigran.ornek_benzer_sayfalar(self.doc, oge)
+        except Exception as e:  # noqa: BLE001
+            self.hata(f"Benzer öğeler aranamadı:\n{e}")
+            return
+        if not sayfalar:
+            sayfalar = [pno]
+        liste = ", ".join(str(n + 1) for n in sayfalar[:12]) + ("…" if len(sayfalar) > 12 else "")
+        if not self.evet_mi(f"Bu öğe {len(sayfalar)} sayfada bulundu (sayfa {liste}).\n\nHepsinden silinsin mi? "
+                            "(Geri al: Ctrl+Z)"):
+            return
+        self.icerik_secim = None
+        sonuc = {}
+        with self._bekle():
+            self.belge_duzenle(lambda doc: sonuc.setdefault("n", filigran.ayni_ogeleri_sil(doc, oge)))
+        self.durum.showMessage(f"{sonuc.get('n', 0)} öğe silindi.", 6000)
 
     def icerik_sil(self, pno, oge):
         self.icerik_secim = None
@@ -1717,6 +1979,18 @@ class AnaPencere(QtWidgets.QMainWindow):
         if arac == "duzenle":
             if not tik:
                 self.mevcut_metni_duzenle(pno, r)
+                return
+            xr = N.noktadaki(self.doc, pno, a, tolerans=4)
+            if xr is not None and (N.spec_oku(self.doc, xr) or {}).get("tur") == "metin":
+                self.sec(pno, xr)
+                self.nesne_duzenle(pno, xr)  # Pedefe'nin kendi metin kutusu
+                return
+            for o in C.ogeler(self.doc[pno]):
+                if o["tur"] == "yazi" and N.gorselden(self.doc[pno], a) in o["u"] + (-3, -3, 3, 3):
+                    self.mevcut_metni_duzenle(pno, C.gorsel_kutu(self.doc[pno], dict(o, u=o["blok"])))
+                    return
+            self.durum.showMessage("Burada düzenlenecek yazı yok. Yazının tam üstüne tıkla ya da çevresine alan çiz.",
+                                   6000)
             return
         if arac == "beyaz":
             if not tik:
@@ -2002,6 +2276,26 @@ class AnaPencere(QtWidgets.QMainWindow):
             self.durum.showMessage(ipucu, 8000)
         self._stil_cubugu_guncelle()
 
+    def _arac_degistir(self, k):
+        """Araç düğmesine basınca açar; açıkken tekrar basınca kapatır (Seç / Taşı'ya döner)."""
+        if k == self.arac and k != "sec":
+            self.arac_sec("sec")
+        else:
+            self.arac_sec(k)
+
+    @staticmethod
+    def _balon(nesne, baslik, aciklama, kisayol=None, durum=None):
+        """Fare üstüne gelince çıkan açıklama balonu (ne işe yarar, nasıl kullanılır)."""
+        metin = f"<p><b>{baslik}</b><br>{aciklama}"
+        if kisayol:
+            metin += f"<br><i>Kısayol: {kisayol}</i>"
+        metin += "</p>"
+        nesne.setToolTip(metin)
+        try:
+            nesne.setStatusTip(durum or aciklama)
+        except AttributeError:
+            pass
+
     def alt_sec(self, arac, alt, etkinlestir=True):
         self.alt[arac] = alt
         a = self.arac_eylem[arac]
@@ -2222,7 +2516,7 @@ class AnaPencere(QtWidgets.QMainWindow):
                   self.a_kapat, self.a_sag, self.a_sol, self.a_sayfa_sil, self.a_ayikla, self.a_word,
                   self.a_aralik_ayikla, self.a_bos, self.a_pdf_ekle, self.a_resim_sayfa, self.a_sil,
                   self.a_bol, self.a_resme, self.a_metin_aktar, self.a_bilgi, self.a_kopyala,
-                  self.a_resim_ekle, self.a_yapistir, self.a_yak, self.a_uzak, self.a_genislik, self.a_sayfa, self.a_gercek):
+                  self.a_resim_ekle, self.a_yapistir, self.a_eimza, self.a_dogrula, self.a_yak, self.a_uzak, self.a_genislik, self.a_sayfa, self.a_gercek):
             a.setEnabled(var)
         self.a_geri.setEnabled(bool(self.geri))
         self.a_ileri.setEnabled(bool(self.ileri))
@@ -2599,6 +2893,40 @@ def _yaz(*parcalar):
             pass
 
 
+def _hata_kanca_kur(app):
+    """Yakalanmamış her hata bir iletişim kutusunda gösterilir ve günlüğe yazılır
+    (pencereli programda hatalar aksi halde sessizce kaybolur)."""
+    import traceback
+    import time
+    ayar_klasoru = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "Pedefe")
+    gosterilen = {"son": 0.0}
+
+    def kanca(tip, deger, tb):
+        metin = "".join(traceback.format_exception(tip, deger, tb))
+        try:
+            os.makedirs(ayar_klasoru, exist_ok=True)
+            with open(os.path.join(ayar_klasoru, "hata_gunlugu.txt"), "a", encoding="utf-8") as f:
+                f.write(time.strftime("%Y-%m-%d %H:%M:%S") + "\n" + metin + "\n")
+        except OSError:
+            pass
+        _yaz(metin)
+        if time.time() - gosterilen["son"] < 3:  # arka arkaya aynı hata yağmuru olmasın
+            return
+        gosterilen["son"] = time.time()
+        try:
+            k = QtWidgets.QMessageBox()
+            k.setIcon(QtWidgets.QMessageBox.Warning)
+            k.setWindowTitle(UYGULAMA)
+            k.setText("Beklenmeyen bir hata oluştu. İşlem yapılamadı; çalışman bozulmadı.")
+            k.setInformativeText(f"{tip.__name__}: {deger}\n\nAyrıntı: {os.path.join(ayar_klasoru, 'hata_gunlugu.txt')}")
+            k.setDetailedText(metin)
+            k.addButton("Tamam", QtWidgets.QMessageBox.AcceptRole)
+            exec_(k)
+        except Exception:  # noqa: BLE001
+            pass
+    sys.excepthook = kanca
+
+
 def _adim_yaz(ad):
     f = getattr(calistir, "_izleme", None)
     if f:
@@ -2641,6 +2969,8 @@ def calistir(argv=None):
     app.setApplicationName(UYGULAMA)
     app.setStyle("Fusion")
     app.setWindowIcon(ikon_olustur())
+    if "--oztest" not in argv:
+        _hata_kanca_kur(app)
     _adim_yaz("uygulama oluştu")
     _turkce_ceviri(app)
     _adim_yaz("çeviri yüklendi")
@@ -2775,6 +3105,16 @@ def _oztest_calistir(app, p):
         dene("odt", os.path.getsize(os.path.join(klasor, "c.odt")) > 500)
     except Exception as e:  # noqa: BLE001
         hatalar.append(f"word: {e}")
+    # E-imza: sertifika üret, imzala, doğrula
+    try:
+        from . import eimza
+        pfx = eimza.sertifika_olustur("Çağrı Öğretmen", "Okul", sifre="1234")
+        imzali = eimza.imzala(p.doc.tobytes(), None, pfx, "1234",
+                              gorunur={"sayfa": 0, "rect": (50, 700, 300, 770)}, neden="Onay")
+        sonuc = eimza.dogrula(imzali["bayt"])
+        dene("e-imza", len(sonuc) == 1 and sonuc[0]["butunluk"] and sonuc[0]["imza_gecerli"])
+    except Exception as e:  # noqa: BLE001
+        hatalar.append(f"e-imza: {e}")
     dene("kaydet", p._kaydet_yol(os.path.join(klasor, "kayit.pdf")))
     e = pymupdf.open(os.path.join(klasor, "kayit.pdf"))
     dene("nesneler kalıcı", sum(1 for a in e[0].annots() if N.spec_oku(e, a.xref)) >= 3)

@@ -125,7 +125,8 @@ def belgeden_html(belge, varsayilan_aile, varsayilan_boyut):
 
 VARSAYILAN_KUTU = {"dolgu": None, "dolgu_saydam": 1.0, "kenar": None, "kenar_kalin": 1.0,
                    "kenar_kesik": "duz", "yuvarlak": False, "ic_bosluk": 4, "satir": 1.2,
-                   "sutun": 1, "sutun_bosluk": 12, "sutun_cizgi": False, "tasma": "uzat"}
+                   "sutun": 1, "sutun_bosluk": 12, "sutun_cizgi": False, "tasma": "uzat",
+                   "saydam": 1.0}
 
 
 class MetinKutusuDiyalog(QtWidgets.QDialog):
@@ -146,7 +147,7 @@ class MetinKutusuDiyalog(QtWidgets.QDialog):
         self.kayit = Y.kayit()
         self.v_aile = son.get("aile") if son.get("aile") in self.kayit.aileler else self.kayit.varsayilan()
         self.v_boyut = float(son.get("boyut", 14))
-        kutu = dict(VARSAYILAN_KUTU, **(son.get("kutu") or {}), **(kutu or {}))
+        kutu = {**VARSAYILAN_KUTU, **(son.get("kutu") or {}), **(kutu or {})}
 
         ana = QtWidgets.QVBoxLayout(self)
 
@@ -217,7 +218,12 @@ class MetinKutusuDiyalog(QtWidgets.QDialog):
         self.dolgu_saydam.setRange(10, 100)
         self.dolgu_saydam.setSuffix(" %")
         self.dolgu_saydam.setValue(int(kutu["dolgu_saydam"] * 100))
-        self.dolgu_saydam.setToolTip("Dolgu örtücülüğü")
+        self.dolgu_saydam.setToolTip("Kutunun dolgu renginin opaklığı (100 = tamamen dolu)")
+        self.kutu_saydam = QtWidgets.QSpinBox()
+        self.kutu_saydam.setRange(5, 100)
+        self.kutu_saydam.setSuffix(" %")
+        self.kutu_saydam.setValue(int(round(float(kutu.get("saydam", 1.0)) * 100)))
+        self.kutu_saydam.setToolTip("Tüm kutunun (yazı + dolgu + kenarlık) opaklığı. Düşürürsen kutu silik görünür.")
         self.kenar = B.RenkDugmesi("Kenarlık", kutu["kenar"], izin_yok=True,
                                    ipucu="Kutunun kenarlık rengi")
         self.kenar_kalin = B.KalinlikKutusu(kutu["kenar_kalin"])
@@ -257,13 +263,14 @@ class MetinKutusuDiyalog(QtWidgets.QDialog):
         self.yuk.setValue(yukseklik or 0)
         self.yuk.setToolTip("Yazdırma alanının yüksekliği (0 = metne göre otomatik)")
         satirlar = [
-            [("Dolgu:", self.dolgu), ("Örtücülük:", self.dolgu_saydam), ("", self.yuvarlak),
+            [("Dolgu:", self.dolgu), ("Dolgu opaklığı:", self.dolgu_saydam), ("", self.yuvarlak),
              ("Genişlik:", self.gen)],
             [("Kenarlık:", self.kenar), ("Kalınlık:", self.kenar_kalin), ("Çizgi:", self.kenar_kesik),
              ("Yükseklik:", self.yuk)],
             [("Sütun:", self.sutun), ("Sütun arası:", self.sutun_bosluk), ("", self.sutun_cizgi),
              ("Taşarsa:", self.tasma)],
-            [("İç boşluk:", self.ic_bosluk), ("Satır aralığı:", self.satir)],
+            [("İç boşluk:", self.ic_bosluk), ("Satır aralığı:", self.satir),
+             ("Kutu opaklığı:", self.kutu_saydam)],
         ]
         for r, satir in enumerate(satirlar):
             for c, (et, w) in enumerate(satir):
@@ -324,7 +331,8 @@ class MetinKutusuDiyalog(QtWidgets.QDialog):
         self.duzenleyici.textChanged.connect(self.zaman.start)
         for w in (self.dolgu, self.kenar, self.kenar_kalin, self.kenar_kesik):
             w.degisti.connect(lambda *_: self.zaman.start())
-        for w in (self.dolgu_saydam, self.ic_bosluk, self.sutun, self.sutun_bosluk, self.gen, self.yuk):
+        for w in (self.dolgu_saydam, self.kutu_saydam, self.ic_bosluk, self.sutun, self.sutun_bosluk, self.gen,
+                  self.yuk):
             w.valueChanged.connect(lambda *_: self.zaman.start())
         for w in (self.yuvarlak, self.sutun_cizgi):
             w.toggled.connect(lambda *_: self.zaman.start())
@@ -464,7 +472,8 @@ class MetinKutusuDiyalog(QtWidgets.QDialog):
                 "kenar_kesik": self.kenar_kesik.deger(), "yuvarlak": self.yuvarlak.isChecked(),
                 "ic_bosluk": self.ic_bosluk.value(), "satir": self.satir.currentData(),
                 "sutun": self.sutun.value(), "sutun_bosluk": self.sutun_bosluk.value(),
-                "sutun_cizgi": self.sutun_cizgi.isChecked(), "tasma": self.tasma.currentData()}
+                "sutun_cizgi": self.sutun_cizgi.isChecked(), "tasma": self.tasma.currentData(),
+                "saydam": self.kutu_saydam.value() / 100}
 
     def olcu(self):
         """(genişlik, yükseklik | None)"""
@@ -1104,3 +1113,146 @@ class FiligranKaldirDiyalog(QtWidgets.QDialog):
 
     def secilenler(self):
         return [a for i, a in enumerate(self.adaylar) if self.liste.item(i).checkState() == Qt.Checked]
+
+
+# --------------------------------------------------------------------------
+# E-imza (dijital imza)
+# --------------------------------------------------------------------------
+
+def sertifika_klasoru():
+    """Oluşturulan sertifikaların kaydedileceği klasör."""
+    return os.path.join(os.path.dirname(Y.kullanici_klasoru()), "Sertifikalar")
+
+
+class EImzaDiyalog(QtWidgets.QDialog):
+    """Belgeyi sertifikayla dijital olarak imzalar (kriptografik; Adobe ve diğer okuyucular doğrular)."""
+
+    def __init__(self, ust, imza_resmi_var=False):
+        super().__init__(ust)
+        self.setWindowTitle("Dijital imzala (e-imza)")
+        self.resize(620, 560)
+        self.pfx = None
+        self.sifre = None
+        lay = QtWidgets.QVBoxLayout(self)
+        giris = QtWidgets.QLabel(
+            "<b>Dijital imza</b>, belgenin sonradan değiştirilip değiştirilmediğini ve kimin imzaladığını "
+            "gösterir. Adobe Acrobat gibi okuyucular imzayı doğrular.<br>"
+            "<small>Not: imzalamak son adım olmalı; imzadan sonra belgeyi düzenlersen imza geçersiz olur.</small>")
+        giris.setWordWrap(True)
+        lay.addWidget(giris)
+
+        g = QtWidgets.QGroupBox("1) Sertifika")
+        gl = QtWidgets.QVBoxLayout(g)
+        self.r_var = QtWidgets.QRadioButton("Sertifika dosyam var (.pfx / .p12)")
+        self.r_yeni = QtWidgets.QRadioButton("Yeni sertifika oluştur (kendinden imzalı)")
+        self.r_var.setChecked(True)
+        gl.addWidget(self.r_var)
+        f1 = QtWidgets.QFormLayout()
+        sat = QtWidgets.QHBoxLayout()
+        self.yol = QtWidgets.QLineEdit()
+        self.yol.setPlaceholderText("Sertifika dosyası")
+        b = QtWidgets.QPushButton("Gözat…")
+        b.clicked.connect(self._gozat)
+        sat.addWidget(self.yol, 1)
+        sat.addWidget(b)
+        self.parola = QtWidgets.QLineEdit()
+        self.parola.setEchoMode(QtWidgets.QLineEdit.Password)
+        self.bilgi = QtWidgets.QLabel()
+        self.bilgi.setWordWrap(True)
+        f1.addRow("Dosya:", sat)
+        f1.addRow("Parola:", self.parola)
+        f1.addRow("", self.bilgi)
+        gl.addLayout(f1)
+        gl.addWidget(self.r_yeni)
+        f2 = QtWidgets.QFormLayout()
+        self.ad = QtWidgets.QLineEdit()
+        self.kurum = QtWidgets.QLineEdit()
+        self.eposta = QtWidgets.QLineEdit()
+        self.yeni_parola = QtWidgets.QLineEdit()
+        self.yeni_parola.setEchoMode(QtWidgets.QLineEdit.Password)
+        self.yeni_parola2 = QtWidgets.QLineEdit()
+        self.yeni_parola2.setEchoMode(QtWidgets.QLineEdit.Password)
+        f2.addRow("Ad Soyad:", self.ad)
+        f2.addRow("Kurum (isteğe bağlı):", self.kurum)
+        f2.addRow("E-posta (isteğe bağlı):", self.eposta)
+        f2.addRow("Parola belirle:", self.yeni_parola)
+        f2.addRow("Parola (tekrar):", self.yeni_parola2)
+        gl.addLayout(f2)
+        not2 = QtWidgets.QLabel("<small>Oluşturulan sertifika bilgisayarında saklanır; bir daha imzalarken "
+                                "\"Sertifika dosyam var\" seçeneğiyle kullanırsın. Parolanı unutma, "
+                                "kurtarılamaz.</small>")
+        not2.setWordWrap(True)
+        gl.addWidget(not2)
+        lay.addWidget(g)
+
+        g2 = QtWidgets.QGroupBox("2) İmza bilgileri")
+        f3 = QtWidgets.QFormLayout(g2)
+        self.neden = QtWidgets.QLineEdit()
+        self.neden.setPlaceholderText("Örnek: Onaylıyorum")
+        self.yer = QtWidgets.QLineEdit()
+        self.yer.setPlaceholderText("Örnek: Ankara")
+        self.iletisim = QtWidgets.QLineEdit()
+        f3.addRow("Neden:", self.neden)
+        f3.addRow("Yer:", self.yer)
+        f3.addRow("İletişim:", self.iletisim)
+        lay.addWidget(g2)
+
+        g3 = QtWidgets.QGroupBox("3) Görünüm")
+        l3 = QtWidgets.QVBoxLayout(g3)
+        self.gorunur = QtWidgets.QCheckBox("İmzayı sayfada göster (OK'tan sonra yerini sürükleyerek seçeceksin)")
+        self.gorunur.setChecked(True)
+        self.resimli = QtWidgets.QCheckBox("Çizdiğim imza resmini de ekle")
+        self.resimli.setEnabled(imza_resmi_var)
+        self.resimli.setChecked(imza_resmi_var)
+        if not imza_resmi_var:
+            self.resimli.setToolTip("Önce araç çubuğundaki İmza aracıyla imzanı çiz.")
+        l3.addWidget(self.gorunur)
+        l3.addWidget(self.resimli)
+        lay.addWidget(g3)
+        lay.addWidget(_dugmeler(self, "Devam"))
+        self.yol.textChanged.connect(lambda *_: self.bilgi.setText(""))
+
+    def _gozat(self):
+        y, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Sertifika dosyası", sertifika_klasoru(),
+                                                     "Sertifika (*.pfx *.p12);;Tüm dosyalar (*)")
+        if y:
+            self.yol.setText(y)
+            self.r_var.setChecked(True)
+
+    def accept(self):
+        from . import eimza
+        try:
+            if self.r_var.isChecked():
+                if not self.yol.text().strip():
+                    raise eimza.EImzaHatasi("Bir sertifika dosyası seç ya da yeni sertifika oluştur.")
+                bilgi = eimza.sertifika_bilgisi(self.yol.text().strip(), self.parola.text())
+                with open(self.yol.text().strip(), "rb") as f:
+                    self.pfx, self.sifre = f.read(), self.parola.text()
+                self.bilgi.setText(f"{bilgi['ad']} — geçerlilik sonu: {bilgi['gecerlilik_bitis']:%d.%m.%Y}")
+            else:
+                if not self.ad.text().strip():
+                    raise eimza.EImzaHatasi("Ad Soyad boş olamaz.")
+                if len(self.yeni_parola.text()) < 4:
+                    raise eimza.EImzaHatasi("Parola en az 4 karakter olmalı.")
+                if self.yeni_parola.text() != self.yeni_parola2.text():
+                    raise eimza.EImzaHatasi("Parolalar aynı değil.")
+                self.pfx = eimza.sertifika_olustur(self.ad.text().strip(), self.kurum.text().strip(),
+                                                   self.eposta.text().strip(), sifre=self.yeni_parola.text())
+                self.sifre = self.yeni_parola.text()
+                os.makedirs(sertifika_klasoru(), exist_ok=True)
+                temiz = "".join(c for c in self.ad.text().strip() if c.isalnum() or c in " -_").strip() or "sertifika"
+                self.kayit_yolu = os.path.join(sertifika_klasoru(), temiz + ".pfx")
+                eimza.pfx_kaydet(self.pfx, self.kayit_yolu)
+                QtWidgets.QMessageBox.information(
+                    self, "Sertifika oluşturuldu",
+                    f"Sertifikan kaydedildi:\n{self.kayit_yolu}\n\nBir dahaki imzada bu dosyayı ve parolanı kullan. "
+                    "Dosyayı ve parolayı kimseyle paylaşma.")
+        except Exception as e:  # noqa: BLE001
+            QtWidgets.QMessageBox.warning(self, "Dijital imza", str(e))
+            return
+        super().accept()
+
+    def sonuc(self):
+        return {"pfx": self.pfx, "sifre": self.sifre, "neden": self.neden.text().strip(),
+                "yer": self.yer.text().strip(), "iletisim": self.iletisim.text().strip(),
+                "gorunur": self.gorunur.isChecked(), "resimli": self.resimli.isChecked()}

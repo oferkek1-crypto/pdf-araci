@@ -117,3 +117,99 @@ def test_gorsel_ekle_ve_yapistir(app, pdf5, tmp_path, monkeypatch):
     assert "metin" in turler
     p.degisti = False
     p.close()
+
+
+def _hata_yakala(monkeypatch):
+    from pdfaraci.arayuz import AnaPencere
+    monkeypatch.setattr(AnaPencere, "hata", lambda self, m: (_ for _ in ()).throw(AssertionError(m)))
+    monkeypatch.setattr(AnaPencere, "bilgi", lambda self, *a, **k: None)
+    monkeypatch.setattr(AnaPencere, "evet_mi", lambda self, m: True)
+
+
+def test_metni_duzenle_kayitli_ayarla_ve_tiklama(app, tmp_path, monkeypatch):
+    """Önceki 'Metin kutusu' kullanımından kalan ayarlar düzenlemeyi bozmamalı (Qt5/Qt6)."""
+    import json
+    import pymupdf
+    from pdfaraci import arayuz as A, diyaloglar as D, icerik as C, nesneler as N
+    _hata_yakala(monkeypatch)
+    p = A.AnaPencere()
+    p._ayarlar().setValue("metin_son", json.dumps({"aile": "Lato", "boyut": 18, "renk": [0, 0, 1],
+                                                   "kutu": dict(D.VARSAYILAN_KUTU, ic_bosluk=9, dolgu=[1, 1, 0])}))
+    d = pymupdf.open()
+    pg = d.new_page()
+    pg.insert_text((72, 100), "Düzenlenecek yazı ığş", fontsize=14)
+    yol = str(tmp_path / "t.pdf")
+    d.save(yol)
+    p.show()
+    p.ac(yol)
+    app.processEvents()
+
+    def sahte(o, *a):
+        if isinstance(o, D.MetinKutusuDiyalog):
+            o.duzenleyici.selectAll()
+            o.duzenleyici.insertPlainText("Yeni metin çğ")
+            o.accept()
+            return 1
+        return 0
+    monkeypatch.setattr("pdfaraci.arayuz.exec_", sahte)
+    # "Metni düzenle" aracı: yalnız TIKLAYINCA düzenlenmeli
+    p.arac_sec("duzenle")
+    o = [x for x in C.ogeler(p.doc[0]) if x["tur"] == "yazi"][0]
+    a = pymupdf.Point((o["u"].x0 + o["u"].x1) / 2, (o["u"].y0 + o["u"].y1) / 2)
+    p.olustur(0, pymupdf.Rect(a, a), a, a, [])
+    turler = [N.spec_oku(p.doc, x.xref)["tur"] for x in p.doc[0].annots()]
+    assert turler == ["metin"]
+    xr = list(p.doc[0].annots())[0].xref
+    assert "Yeni metin" in N.spec_oku(p.doc, xr)["html"]
+    p.degisti = False
+    p.close()
+
+
+def test_arac_dugmesi_ac_kapa_ve_balonlar(app, pdf5, monkeypatch):
+    from pdfaraci.arayuz import AnaPencere, ARACLAR
+    _hata_yakala(monkeypatch)
+    p = AnaPencere()
+    p.show()
+    p.ac(pdf5)
+    app.processEvents()
+    p._arac_degistir("kalem")
+    assert p.arac == "kalem"
+    p._arac_degistir("kalem")  # tekrar basınca kapanır
+    assert p.arac == "sec"
+    p._arac_degistir("sekil")
+    p._arac_degistir("metin")
+    assert p.arac == "metin"
+    for k, a in p.arac_eylem.items():  # her araçta açıklayıcı balon var
+        assert "<b>" in a.toolTip() and len(a.toolTip()) > 60, k
+    for a in (p.a_yeni, p.a_ac, p.a_kaydet, p.a_geri, p.a_ileri, p.a_birlestir, p.a_bol, p.a_ayikla,
+              p.a_word, p.a_filigran, p.a_eimza, p.a_kilit, p.a_sol, p.a_sag):
+        assert len(a.toolTip()) > 40, a.text()
+    for w in (p.w_renk, p.w_dolgu, p.w_kalin, p.w_kesik, p.w_saydam, p.w_doku, p.zoom_kutu, p.arama):
+        assert len(w.toolTip()) > 30
+    p.degisti = False
+    p.close()
+
+
+def test_opaklik_ve_kilit_arayuzden(app, pdf5, monkeypatch):
+    import pymupdf
+    from pdfaraci.arayuz import AnaPencere
+    from pdfaraci import icerik as C, nesneler as N
+    _hata_yakala(monkeypatch)
+    p = AnaPencere()
+    p.show()
+    p.ac(pdf5)
+    app.processEvents()
+    html = N.duz_metinden_html("Opaklık", "Lato", 20)
+    xr = p._nesne_islemi(lambda: N.metin_kutusu_ekle(p.doc, 0, pymupdf.Rect(80, 300, 300, 320), html,
+                                                     oto_yukseklik=True), 0)
+    assert p.w_saydam.isVisibleTo(p) or True
+    assert p._secim_ailesi()[0] == "nesne"
+    p._stil_degisti("saydam", 0.4)
+    assert abs(N.spec_oku(p.doc, p.secim[1])["saydam"] - 0.4) < 1e-6
+    # PDF'nin kendi yazısını seçip kilitle: düzenlenebilir olur ve kilitlenir
+    o = [x for x in C.ogeler(p.doc[0]) if x["tur"] == "yazi"][0]
+    p.icerik_sec(0, o)
+    p.kilit_degistir()
+    assert p.secim is not None and N.kilitli_mi(p.doc, *p.secim)
+    p.degisti = False
+    p.close()

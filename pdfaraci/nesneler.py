@@ -336,7 +336,49 @@ def _form_olustur(doc, kaynak, rot):
     return x
 
 
+def _sarmalayici_mi(doc, xref):
+    return doc.xref_get_key(xref, "PedefeSarmal")[0] != "null"
+
+
+def _sarmala(doc, ic_form, saydam=1.0):
+    """Görünüm formunu, opaklığı sonradan ayarlanabilen bir dış formla sarar."""
+    bbox = doc.xref_get_key(ic_form, "BBox")[1]
+    a = _sayi(max(0.0, min(1.0, float(saydam))))
+    x = doc.get_new_xref()
+    doc.update_object(x, f"<< /Type /XObject /Subtype /Form /BBox {bbox} /PedefeSarmal true "
+                         f"/Resources << /XObject << /X {ic_form} 0 R >> "
+                         f"/ExtGState << /G0 << /Type /ExtGState /ca {a} /CA {a} >> >> >> >>")
+    doc.update_stream(x, b"/G0 gs /X Do")
+    return x
+
+
+def _saydamlik_yaz(doc, sarmal_xref, saydam):
+    a = _sayi(max(0.0, min(1.0, float(saydam))))
+    doc.xref_set_key(sarmal_xref, "Resources/ExtGState/G0/ca", a)
+    doc.xref_set_key(sarmal_xref, "Resources/ExtGState/G0/CA", a)
+
+
+def saydam_ayarla(doc, pno, xref, saydam):
+    """Metin kutusu ya da resmin opaklığını (0–1) anında değiştirir."""
+    spec = spec_oku(doc, xref)
+    if spec is None:
+        raise ValueError("Bu nesnenin opaklığı değiştirilemez.")
+    ap = _ap_kopyala(doc, xref)
+    if ap is None:
+        raise ValueError("Nesnenin görünümü bulunamadı.")
+    if not _sarmalayici_mi(doc, ap):  # eski sürümde eklenmiş nesne: şimdi sar
+        yeni = _sarmala(doc, ap, saydam)
+        doc.xref_set_key(xref, "AP", "<</N %d 0 R>>" % yeni)
+    else:
+        _saydamlik_yaz(doc, ap, saydam)
+    spec["saydam"] = float(saydam)
+    _spec_yaz(doc, xref, spec)
+    return xref
+
+
 def _damga_ekle(doc, pno, rect, form_xref, spec):
+    if not _sarmalayici_mi(doc, form_xref):
+        form_xref = _sarmala(doc, form_xref, spec.get("saydam", 1.0))
     page = doc[pno]
     a = page.add_stamp_annot(pymupdf.Rect(rect), stamp=0)
     xr = a.xref
@@ -712,9 +754,13 @@ def guncelle(doc, pno, xref, **degisiklik):
             a.set_colors(stroke=degisiklik["renk"])
             a.update()
         return xref
+    if spec["tur"] in ("metin", "resim") and set(degisiklik) == {"saydam"}:
+        return saydam_ayarla(doc, pno, xref, degisiklik["saydam"])
     if spec["tur"] in ("dikdortgen", "elips", "cokgen") and degisiklik.get("doku", "duz") != "duz":
         spec = vektore_cevir(spec)  # tarama dokusu yalnız vektör nesnede çizilebilir
     if spec["tur"] == "vektor":
+        if "saydam" in degisiklik:  # çizgi ve dolgu birlikte
+            degisiklik = dict(degisiklik, dolgu_saydam=degisiklik["saydam"])
         for k in ("renk", "dolgu", "kalinlik", "kesik", "saydam", "dolgu_saydam"):
             if k in degisiklik:
                 for pc in spec["parcalar"]:

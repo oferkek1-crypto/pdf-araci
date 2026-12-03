@@ -49,6 +49,10 @@ jobs:
           --add-data "pdfaraci/fonts;pdfaraci/fonts"
           --add-data "${{ steps.surum.outputs.qt }}/translations/qtbase_tr.qm;PySide2/translations"
           --collect-data docx
+          --collect-all pyhanko --collect-all pyhanko_certvalidator --collect-all asn1crypto
+          --collect-submodules oscrypto --collect-submodules cryptography
+          --hidden-import tzlocal --hidden-import uritools
+          --copy-metadata pyhanko --copy-metadata pyhanko-certvalidator
           --exclude-module PySide6 --exclude-module tkinter --exclude-module pytest
           --exclude-module matplotlib --exclude-module IPython
           main.py
