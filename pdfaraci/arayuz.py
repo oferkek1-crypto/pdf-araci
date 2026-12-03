@@ -2770,7 +2770,7 @@ def _oztest_calistir(app, p):
         wd.save(wyol)
         wpdf = os.path.join(klasor, "w.pdf")
         wordpdf.donustur(wyol, wpdf, yontem="dahili")
-        dene("word→pdf", "Paragraf İĞŞ" in pymupdf.open(wpdf)[0].get_text())
+        dene("word→pdf", "Paragraf İĞŞ" in pymupdf.open(wpdf)[0].get_text().replace("\xa0", " "))
         disaaktar.aktar(p.doc, os.path.join(klasor, "c.odt"), "odt", "metin")
         dene("odt", os.path.getsize(os.path.join(klasor, "c.odt")) > 500)
     except Exception as e:  # noqa: BLE001
