@@ -64,11 +64,15 @@ jobs:
                -RedirectStandardOutput oztest.txt -RedirectStandardError oztest_hata.txt -PassThru -NoNewWindow
           if (-not $p.WaitForExit(180000)) { Write-Host "ZAMAN ASIMI: exe 180 sn içinde bitmedi"; $p.Kill() }
           Start-Sleep -Seconds 2
+          Write-Host "Çıkış kodu: $($p.ExitCode)"
           Write-Host "--- çıktı ---"; if (Test-Path oztest.txt) { Get-Content oztest.txt }
           Write-Host "--- hata ---"; if (Test-Path oztest_hata.txt) { Get-Content oztest_hata.txt }
           Write-Host "--- izleme ---"; if (Test-Path oztest_izleme.txt) { Get-Content oztest_izleme.txt }
-          $cikti = if (Test-Path oztest.txt) { Get-Content oztest.txt -Raw } else { "" }
-          if ($cikti -notmatch "OZTEST TAMAM") { throw "Exe öz testi başarısız (yukarıdaki çıktıya bak)" }
+          $cikti = if (Test-Path oztest.txt) { (Get-Content oztest.txt -Raw) } else { "" }
+          if ([string]::IsNullOrEmpty($cikti) -or -not $cikti.Contains("OZTEST TAMAM")) {
+            Write-Host "::error::Exe öz testi başarısız"
+            [Environment]::Exit(1)
+          }
 
       - name: Kurulum dosyası ve taşınabilir sürüm
         shell: pwsh

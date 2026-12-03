@@ -2612,6 +2612,7 @@ def calistir(argv=None):
         import faulthandler
         calistir._izleme = open(izleme, "w", buffering=1, encoding="utf-8")
         calistir._izleme.write("ADIM: başlatıldı\n")
+        faulthandler.enable(file=calistir._izleme)  # yerel çökme (access violation) dökümü
         faulthandler.dump_traceback_later(100, exit=True, file=calistir._izleme)
     if hasattr(Qt, "AA_EnableHighDpiScaling"):
         try:
@@ -2634,7 +2635,10 @@ def calistir(argv=None):
     if geo is not None:
         p.restoreGeometry(geo)
     if "--oztest" in argv:
-        return _oztest(app, p)
+        _adim_yaz("öz test başlıyor")
+        sonuc = _oztest(app, p)
+        _adim_yaz(f"öz test bitti (kod {sonuc})")
+        return sonuc
     p.show()
     dosyalar = [a for a in argv[1:] if not a.startswith("-") and os.path.isfile(a)]
     if dosyalar:
