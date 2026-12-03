@@ -213,3 +213,45 @@ def test_opaklik_ve_kilit_arayuzden(app, pdf5, monkeypatch):
     assert p.secim is not None and N.kilitli_mi(p.doc, *p.secim)
     p.degisti = False
     p.close()
+
+
+def _filigranli_pdf(yol, n=4):
+    """Gerçekçi: gövde metni + tablo çizgisi + her sayfada eğik, saydam 'TASLAK' yazısı (içerik akışında)."""
+    import pymupdf
+    d = pymupdf.open()
+    for i in range(n):
+        p = d.new_page()
+        p.insert_text((72, 90), f"Sayfa {i + 1} gövde metni ığş", fontsize=14)
+        p.draw_line((72, 120), (500, 120), color=(0, 0, 0), width=1)
+        p.insert_text((150, 500), "TASLAK", fontsize=90, rotate=0, color=(0.6, 0.6, 0.6),
+                      morph=(pymupdf.Point(300, 450), pymupdf.Matrix(45)), fill_opacity=0.3)
+    d.save(yol)
+
+
+def test_baska_pdf_filigrani_arayuzden(app, tmp_path, monkeypatch):
+    import pymupdf
+    from pdfaraci import arayuz as A, diyaloglar as D, filigran, icerik as C
+    _hata_yakala(monkeypatch)
+    yol = str(tmp_path / "f.pdf")
+    _filigranli_pdf(yol)
+    p = A.AnaPencere()
+    p.show()
+    p.ac(yol)
+    app.processEvents()
+    # otomatik: bulunur ve kaldırılır
+    adaylar = filigran.filigran_bul(p.doc)
+    assert any("TASLAK" in a.get("metin", "") for a in adaylar), adaylar
+    monkeypatch.setattr("pdfaraci.arayuz.exec_", lambda o, *a: 1)
+    monkeypatch.setattr(D.FiligranKaldirDiyalog, "secilenler", lambda self: self.adaylar)
+    p.filigran_kaldir()
+    assert all("TASLAK" not in p.doc[i].get_text() for i in range(4))
+    assert "gövde metni" in p.doc[0].get_text()
+    # elle: yedek yol — filigranı seç, tüm sayfalardan sil
+    p.geri_al()
+    assert "TASLAK" in p.doc[2].get_text()
+    o = [x for x in C.ogeler(p.doc[0]) if "TASLAK" in x.get("metin", "")][0]
+    p.icerik_tum_sayfalardan_sil(0, o)
+    assert all("TASLAK" not in p.doc[i].get_text() for i in range(4))
+    assert "gövde metni" in p.doc[3].get_text()
+    p.degisti = False
+    p.close()

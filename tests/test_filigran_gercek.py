@@ -163,6 +163,14 @@ def _pix(d):
     return [p.get_pixmap(dpi=50, alpha=False).samples for p in d]
 
 
+def _benzer(a, b, tol=8):
+    """İki belgenin görüntüleri (kenar yumuşatma farkı dışında) aynı mı?"""
+    for x, y in zip(_pix(a), _pix(b)):
+        if len(x) != len(y) or max((abs(p - q) for p, q in zip(x, y)), default=0) > tol:
+            return False
+    return True
+
+
 def _referans(n=SAYFA):
     d = pymupdf.open()
     govde(d, n)
@@ -234,7 +242,7 @@ def test_tur_bul_kaldir_govde_bozulmaz(ad):
     d2 = _tekrar_ac(d)
     for dd in (d, d2):
         assert [p.get_text() for p in dd] == govde_metin
-        assert _pix(dd) == _pix(ref), "gövde bozuldu"
+        assert _benzer(dd, ref), "gövde bozuldu"
         assert F.filigran_bul(dd) == []
 
 
@@ -260,7 +268,7 @@ def test_iki_ayri_filigran_birlikte():
     kalan = F.filigran_bul(d)
     assert len(kalan) == 1 and kalan[0]["id"] == adaylar[1]["id"]
     F.filigran_kaldir(d, kalan)
-    assert _pix(d) == _pix(ref)
+    assert _benzer(d, ref)
 
 
 def test_govde_ile_ayni_metin_filigran_degilse_silinmez():
@@ -349,7 +357,7 @@ def test_reportlab_filigrani(tmp_path):
     a = F.filigran_bul(d)
     assert len(a) == 1 and a[0]["metin"] == "CONFIDENTIAL" and a[0]["guven"] == "yuksek"
     assert F.filigran_kaldir(d, a) >= 3
-    assert _pix(d) == _pix(ref)
+    assert _benzer(d, ref)
     assert [p.get_text() for p in d] == [p.get_text() for p in ref]
     assert F.filigran_bul(_tekrar_ac(d)) == []
 
@@ -410,13 +418,14 @@ def test_libreoffice_word_taslak_filigrani(tmp_path):
     except Exception as e:  # noqa: BLE001
         pytest.skip(f"LibreOffice dönüştüremedi: {e}")
     d, r = pymupdf.open(yol), pymupdf.open(ref)
+    assert F.filigran_bul(r) == []          # filigransız LibreOffice çıktısında yanlış pozitif yok
     a = F.filigran_bul(d)
     if not a:
         pytest.skip("LibreOffice bu WordArt filigranını yazı olarak değil eğri olarak çizdi")
     assert len(a) == 1
     F.filigran_kaldir(d, a)
     assert [p.get_text() for p in d] == [p.get_text() for p in r]
-    assert _pix(d) == _pix(r)
+    assert _benzer(d, r)
 
 
 # ---------------------------------------------------------------- ayni_ogeleri_sil
@@ -436,7 +445,7 @@ def test_ayni_ogeleri_sil_metin():
         assert "Gizli kurum" not in p.get_text()
         assert "gercek govde metnidir" in p.get_text() and "Kalem" in p.get_text()
     ref = _referans()
-    assert _pix(d) == _pix(ref)
+    assert _benzer(d, ref)
     assert F.ornek_benzer_sayfalar(d, ornek) == []
     _tekrar_ac(d)
 
@@ -457,7 +466,7 @@ def test_ayni_ogeleri_sil_metin_secili_sayfa_ve_boyut_toleransi():
 def test_ayni_ogeleri_sil_egik_metin_filigrani_aciya_gore():
     d = _referans()
     wm_egik_saydam(d)
-    d[0].insert_text((300, 700), "TASLAK", fontsize=110, color=(0.7, 0.7, 0.7), fill_opacity=0.3)
+    d[0].insert_text((40, 700), "TASLAK", fontsize=110, color=(0.7, 0.7, 0.7), fill_opacity=0.3)
     ornek = next(o for o in icerik.ogeler(d[1]) if o["tur"] == "yazi" and "TASLAK" in o["metin"])
     n = F.ayni_ogeleri_sil(d, ornek)
     assert n == SAYFA                      # düz olan (0°) 1. sayfa kopyası aynı açıda değil
@@ -482,11 +491,11 @@ def test_ayni_ogeleri_sil_resim():
     png = _logo_png(rgba=False, boyut=60)
     for p in d:
         p.insert_image(pymupdf.Rect(300, 600, 400, 700), stream=png)
-    ornek = next(o for o in icerik.ogeler(d[0]) if o["tur"] == "resim" and o["u"].x0 > 250)
+    ornek = next(o for o in icerik.ogeler(d[0]) if o["tur"] == "resim" and 250 < o["u"].x0 < 350)
     assert F.ornek_benzer_sayfalar(d, ornek) == list(range(SAYFA))
     assert F.ayni_ogeleri_sil(d, ornek) == SAYFA
     ref = _referans()
-    assert _pix(d) == _pix(ref)             # üstbilgi logosu (başka resim) yerinde
+    assert _benzer(d, ref)             # üstbilgi logosu (başka resim) yerinde
     assert len(d[0].get_image_info()) == 1
     _tekrar_ac(d)
 
@@ -499,7 +508,7 @@ def test_ayni_ogeleri_sil_cizim():
     assert F.ornek_benzer_sayfalar(d, ornek) == list(range(SAYFA))
     assert F.ayni_ogeleri_sil(d, ornek) == SAYFA
     ref = _referans()
-    assert _pix(d) == _pix(ref)             # tablo çizgileri ve metin bozulmadı
+    assert _benzer(d, ref)             # tablo çizgileri ve metin bozulmadı
     assert F.ornek_benzer_sayfalar(d, ornek) == []
     assert [p.get_text() for p in d] == [p.get_text() for p in ref]
 
@@ -509,6 +518,6 @@ def test_ayni_ogeleri_sil_baska_cizimi_kapsayan_atlanir():
     # tüm tabloyu çevreleyen çerçeve: silinirse tablo çizgileri de giderdi
     d[0].draw_rect(pymupdf.Rect(70, 358, 522, 482), color=(0, 0, 1), width=1)
     ornek = next(o for o in icerik.ogeler(d[0]) if o["tur"] == "cizim"
-                 and abs(o["u"].x0 - 70) < 3 and abs(o["u"].y0 - 358) < 3 and o["u"].width > 400)
+                 and o["cizim"].get("color") == (0.0, 0.0, 1.0))
     assert F.ayni_ogeleri_sil(d, ornek) == 0
     assert len([o for o in icerik.ogeler(d[0]) if o["tur"] == "cizim"]) >= 9

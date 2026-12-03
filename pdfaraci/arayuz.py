@@ -1856,6 +1856,7 @@ class AnaPencere(QtWidgets.QMainWindow):
         """Aynı öğeyi (filigran, tekrar eden logo ya da yazı) tüm sayfalardan siler."""
         from . import filigran
         try:
+            oge = dict(oge, sayfa=pno)
             sayfalar = filigran.ornek_benzer_sayfalar(self.doc, oge)
         except Exception as e:  # noqa: BLE001
             self.hata(f"Benzer öğeler aranamadı:\n{e}")

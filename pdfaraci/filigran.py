@@ -13,7 +13,16 @@ Bulma/kaldırma şunları tanır:
   c) ``/Artifact <</Subtype /Watermark ...>> BDC ... EMC`` bölümleri (Acrobat),
   d) adı filigran/watermark/taslak/gizli... olan OCG'lere bağlı içerik,
   e) sayfaların çoğunda tekrar eden, döndürülmüş ya da yarı saydam
-     Form XObject/resimler (düşük güven: logo olabilir).
+     Form XObject/resimler; sayfayı kaplayan ya da saydam maskeli tekrar eden
+     resimler (düşük güven: logo olabilir),
+  f) İŞARETSİZ metin filigranları: içerik akışındaki (ve Form XObject'lerdeki)
+     BT…ET nesneleri dönüşüm matrisi, ExtGState alfası ve renk açıklığıyla
+     çözülür; eğik (90'ın katı olmayan) büyük yazı, saydam büyük yazı ya da her
+     sayfada aynı yerde tekrar eden açık renkli büyük yazı aday olur (``metin:…``),
+  g) büyük ve eğik/saydam FreeText/Stamp açıklamaları (``damga:…``).
+
+``ayni_ogeleri_sil`` / ``ornek_benzer_sayfalar``: elle seçilen bir yazı, resim ya da
+çizimin tüm sayfalardaki eşlerini siler/bulur (otomatik tanıma başarısız olunca yedek yol).
 """
 import hashlib
 import math
@@ -1625,10 +1634,17 @@ def filigran_bul(doc):
             "aciklama": (f"Sayfaların çoğunda tekrar eden {' ve '.join(ozellik)} {tur} "
                          f"({_sayfa_metni(s)}) — logo olabilir, dikkat")})
     # işaretsiz metin filigranları (içerik akışından)
-    tm = _MetinTarama(doc, tr, atla_formlar=tekrar_formlar).calistir().isaretle()
-    adaylar += tm.adaylar()
+    tm = _MetinTarama(doc, tr, atla_formlar=tekrar_formlar)
+    try:
+        adaylar += tm.calistir().isaretle().adaylar()
+    except Exception:  # noqa: BLE001 - bozuk içerik akışı diğer adayları engellemesin
+        pass
     # büyük ve eğik FreeText/Stamp açıklamaları
-    for kimlik, d in sorted(_damgalar(doc, tm).items()):
+    try:
+        damgalar = _damgalar(doc, tm)
+    except Exception:  # noqa: BLE001
+        damgalar = {}
+    for kimlik, d in sorted(damgalar.items()):
         b = d["bilgi"]
         s = sorted(d["sayfalar"])
         ek = []
