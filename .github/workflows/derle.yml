@@ -58,9 +58,11 @@ jobs:
         shell: bash
         env:
           QT_QPA_PLATFORM: offscreen
+          OZTEST_IZLEME: oztest_izleme.txt
         run: |
-          ./dist/Pedefe/Pedefe.exe --oztest > oztest.txt 2>&1; kod=$?
-          cat oztest.txt
+          timeout 200 ./dist/Pedefe/Pedefe.exe --oztest > oztest.txt 2>&1; kod=$?
+          echo "--- çıktı ---"; cat oztest.txt
+          echo "--- izleme ---"; cat oztest_izleme.txt 2>/dev/null || true
           grep -q "OZTEST TAMAM" oztest.txt && [ $kod -eq 0 ]
 
       - name: Kurulum dosyası ve taşınabilir sürüm

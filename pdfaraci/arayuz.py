@@ -2623,10 +2623,24 @@ def _oztest(app, p):
     p._oztest = True
     p._oztest_hatalari = hatalar
 
+    izleme = os.environ.get("OZTEST_IZLEME")
+    if izleme:  # takılırsa 120 sn sonra hangi satırda olduğunu yaz ve çık
+        import faulthandler
+        _f = open(izleme, "w", buffering=1)
+        faulthandler.dump_traceback_later(120, exit=True, file=_f)
+
+    def adim(ad):
+        print("ADIM:", ad, flush=True)
+        if izleme:
+            _f.write(f"ADIM: {ad}\n")
+            _f.flush()
+
     def dene(ad, kosul):
+        adim(ad)
         if not kosul:
             hatalar.append(ad)
 
+    adim("başlangıç")
     d = pymupdf.open()
     for i in range(3):
         d.new_page().insert_text((72, 100), f"Sayfa {i + 1} merhaba dunya")
@@ -2662,6 +2676,8 @@ def _oztest(app, p):
                       N.duz_metinden_html("Sütun metni " * 200, "Lato", 11))
     dene("yeni pdf", yeni.page_count >= 1)
     # PDF'nin kendi nesneleri: tanı, çevir, taşı, doku, şekil, kilit
+    adim("PDF'nin kendi nesn")
+
     d2 = pymupdf.open()
     sy = d2.new_page()
     sy.draw_rect((50, 50, 250, 150), color=(1, 0, 0), fill=(1, 1, 0), width=3)
@@ -2682,6 +2698,7 @@ def _oztest(app, p):
             p.nesne_kilitle(son, p.secim[1], True)
             dene("kilit", N.kilitli_mi(p.doc, son, p.secim[1]))
     # filigran
+    adim('filigran')
     from . import filigran, wordpdf
     try:
         filigran.metin_filigrani_ekle(p.doc, "GİZLİ ÖĞRETMEN", aci=45)
@@ -2690,6 +2707,8 @@ def _oztest(app, p):
     except Exception as e:  # noqa: BLE001
         hatalar.append(f"filigran: {e}")
     # Word → PDF (dahili) ve ODT çıktısı
+    adim('Word → PDF (dahili')
+
     try:
         import docx
         wd = docx.Document()
