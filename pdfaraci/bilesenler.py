@@ -413,6 +413,54 @@ def ikon(ad, boyut=24):
         p.drawPolygon(P(4, 4, 20, 4, 20, 15, 15, 20, 4, 20))
         p.drawLine(7, 9, 17, 9)
         p.drawLine(7, 13, 14, 13)
+    elif ad in ("kilit", "kilit_acik"):
+        p.setBrush(QtGui.QColor("#ffca28"))
+        p.setPen(QtGui.QPen(koyu, 1.6))
+        p.drawRoundedRect(QtCore.QRectF(5, 11, 14, 10), 2, 2)
+        p.setBrush(Qt.NoBrush)
+        yol = QtGui.QPainterPath(QtCore.QPointF(8, 11))
+        if ad == "kilit":
+            yol.lineTo(8, 7.5)
+            yol.cubicTo(8, 2.5, 16, 2.5, 16, 7.5)
+            yol.lineTo(16, 11)
+        else:
+            yol.lineTo(8, 7.5)
+            yol.cubicTo(8, 2.5, 16, 2.5, 16, 7.5)
+            yol.moveTo(16, 7.5)
+        p.drawPath(yol)
+        p.drawLine(12, 15, 12, 17)
+    elif ad == "filigran":
+        p.setBrush(QtGui.QColor("white"))
+        p.drawPolygon(P(5, 3, 15, 3, 19, 7, 19, 21, 5, 21))
+        p.save()
+        p.translate(12, 12.5)
+        p.rotate(-45)
+        f = QtGui.QFont("Arial", 6)
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QtGui.QColor(21, 101, 192, 170))
+        p.drawText(QtCore.QRectF(-11, -5, 22, 10), Qt.AlignCenter, "TASLAK")
+        p.restore()
+    elif ad in N.SEKIL_TURLERI and ad not in ("dikdortgen", "elips", "yildiz"):
+        import pymupdf
+        yol = QtGui.QPainterPath()
+        ogeler = N.sekil_ogeleri(ad, pymupdf.Rect(3, 5, 21, 19) if ad not in ("besgen", "altigen")
+                                 else pymupdf.Rect(3, 3, 21, 21))
+        simdi = None
+        for o in ogeler:
+            if o[0] == "l":
+                if simdi != o[1]:
+                    yol.moveTo(*o[1])
+                yol.lineTo(*o[2])
+                simdi = o[2]
+            elif o[0] == "c":
+                if simdi != o[1]:
+                    yol.moveTo(*o[1])
+                yol.cubicTo(QtCore.QPointF(*o[2]), QtCore.QPointF(*o[3]), QtCore.QPointF(*o[4]))
+                simdi = o[4]
+        yol.closeSubpath()
+        p.setBrush(QtGui.QColor("#e3f2fd"))
+        p.drawPath(yol)
     elif ad in ("sola", "orta", "saga", "yasla"):
         p.setPen(QtGui.QPen(koyu, 2, Qt.SolidLine, Qt.FlatCap))
         for i, (uz) in enumerate((18, 12, 18, 9)):
@@ -462,3 +510,56 @@ def ikon(ad, boyut=24):
         p.drawPolyline(P(18, 11, 21, 14, 18, 17))
     p.end()
     return QtGui.QIcon(pm)
+
+
+class DokuKutusu(QtWidgets.QComboBox):
+    """Şekil dolgusu için tarama dokusu."""
+    degisti = Signal(str)
+
+    def __init__(self, deger="duz"):
+        super().__init__()
+        self.setToolTip("Doku (dolgu deseni)")
+        self.setIconSize(QtCore.QSize(22, 16))
+        for k, ad in N.DOKULAR.items():
+            self.addItem(self._ikon(k), ad, k)
+        self.deger_ayarla(deger)
+        self.currentIndexChanged.connect(lambda _: self.degisti.emit(self.deger()))
+
+    @staticmethod
+    def _ikon(tur):
+        pm = QtGui.QPixmap(22, 16)
+        pm.fill(QtGui.QColor("white"))
+        p = QtGui.QPainter(pm)
+        p.setPen(QtGui.QPen(QtGui.QColor("#455a64"), 1))
+        a = 4
+        if tur in ("yatay", "kareli"):
+            for y in range(2, 16, a):
+                p.drawLine(0, y, 22, y)
+        if tur in ("dikey", "kareli"):
+            for x in range(2, 22, a):
+                p.drawLine(x, 0, x, 16)
+        if tur in ("capraz", "kafes"):
+            for c in range(-16, 22, a + 1):
+                p.drawLine(c, 16, c + 16, 0)
+        if tur in ("ters", "kafes"):
+            for c in range(0, 38, a + 1):
+                p.drawLine(c, 16, c - 16, 0)
+        if tur == "noktali":
+            p.setBrush(QtGui.QColor("#455a64"))
+            for y in range(2, 16, a):
+                for x in range(2 + (y // a % 2) * 2, 22, a):
+                    p.drawRect(x, y, 1, 1)
+        p.setPen(QtGui.QPen(QtGui.QColor("#90a4ae"), 1))
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(0, 0, 21, 15)
+        p.end()
+        return QtGui.QIcon(pm)
+
+    def deger(self):
+        return self.currentData()
+
+    def deger_ayarla(self, k):
+        i = self.findData(k)
+        self.blockSignals(True)
+        self.setCurrentIndex(max(0, i))
+        self.blockSignals(False)

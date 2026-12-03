@@ -638,14 +638,19 @@ class WordDiyalog(QtWidgets.QDialog):
         lay = QtWidgets.QVBoxLayout(self)
         g1 = QtWidgets.QGroupBox("Biçim")
         l1 = QtWidgets.QVBoxLayout(g1)
-        self.b_docx = QtWidgets.QRadioButton("Word 2007 ve sonrası (.docx) — en iyi düzen, tablolar korunur")
-        self.b_doc = QtWidgets.QRadioButton("Word 97-2003 uyumlu (.doc)")
-        self.b_rtf = QtWidgets.QRadioButton("Zengin Metin (.rtf) — tüm Word sürümleri ve LibreOffice")
-        self.b_docx.setChecked(True)
-        for b in (self.b_docx, self.b_doc, self.b_rtf):
+        from . import disaaktar
+        bicimler = getattr(disaaktar, "BICIMLER", {"docx": ("Word 2007 ve sonrası", ".docx"),
+                                                    "doc": ("Word 97-2003 uyumlu", ".doc"),
+                                                    "rtf": ("Zengin Metin", ".rtf")})
+        self.bicim_dugmeleri = {}
+        for k, (ad, uz) in bicimler.items():
+            b = QtWidgets.QRadioButton(f"{ad} ({uz})")
             l1.addWidget(b)
+            self.bicim_dugmeleri[k] = b
+        self.bicim_dugmeleri[next(iter(self.bicim_dugmeleri))].setChecked(True)
+        self.bicimler = bicimler
         not1 = QtWidgets.QLabel("<small>.doc dosyası RTF biçiminde kaydedilir; Word 97, 2000, XP, 2003 ve "
-                                "sonrası doğrudan açar.</small>")
+                                "sonrası doğrudan açar. .odt dosyasını LibreOffice ve Word 2010+ açar.</small>")
         not1.setWordWrap(True)
         l1.addWidget(not1)
         lay.addWidget(g1)
@@ -669,7 +674,13 @@ class WordDiyalog(QtWidgets.QDialog):
         lay.addWidget(_dugmeler(self, "Dışa aktar…"))
 
     def bicim(self):
-        return "docx" if self.b_docx.isChecked() else ("doc" if self.b_doc.isChecked() else "rtf")
+        return next(k for k, b in self.bicim_dugmeleri.items() if b.isChecked())
+
+    def uzanti(self):
+        return self.bicimler[self.bicim()][1]
+
+    def bicim_adi(self):
+        return self.bicimler[self.bicim()][0]
 
     def yontem(self):
         return "metin" if self.y_metin.isChecked() else "gorsel"
@@ -908,3 +919,188 @@ class ResimeDiyalog(QtWidgets.QDialog):
         lay.addRow("Çözünürlük (DPI):", self.dpi)
         lay.addRow("Biçim:", self.bicim)
         lay.addRow(_dugmeler(self))
+
+
+# --------------------------------------------------------------------------
+# Filigran
+# --------------------------------------------------------------------------
+
+KONUMLAR = {"orta": "Orta", "ust": "Üst", "alt": "Alt", "sol_ust": "Sol üst", "sag_ust": "Sağ üst",
+            "sol_alt": "Sol alt", "sag_alt": "Sağ alt"}
+
+
+class FiligranDiyalog(QtWidgets.QDialog):
+    """Metin ya da resim filigranı (önizlemeli)."""
+
+    def __init__(self, ust, doc, gecerli=0):
+        super().__init__(ust)
+        self.setWindowTitle("Filigran ekle")
+        self.resize(900, 600)
+        self.doc = doc
+        self.gecerli = gecerli
+        self.resim_veri = None
+        ana = QtWidgets.QHBoxLayout(self)
+        sol = QtWidgets.QVBoxLayout()
+        self.sekme = QtWidgets.QTabWidget()
+        # metin sekmesi
+        m = QtWidgets.QWidget()
+        f = QtWidgets.QFormLayout(m)
+        self.metin = QtWidgets.QLineEdit("GİZLİ")
+        self.aile = QtWidgets.QComboBox()
+        self.aile.addItems(Y.kayit().adlar())
+        self.aile.setCurrentText(Y.kayit().varsayilan())
+        self.boyut = QtWidgets.QSpinBox()
+        self.boyut.setRange(8, 300)
+        self.boyut.setValue(72)
+        self.boyut.setSuffix(" pt")
+        self.renk = B.RenkDugmesi("Renk", [0.6, 0.6, 0.6])
+        self.kalin = QtWidgets.QCheckBox("Kalın")
+        self.kalin.setChecked(True)
+        self.italik = QtWidgets.QCheckBox("İtalik")
+        bi = QtWidgets.QHBoxLayout()
+        bi.addWidget(self.renk)
+        bi.addWidget(self.kalin)
+        bi.addWidget(self.italik)
+        bi.addStretch(1)
+        hizli = QtWidgets.QHBoxLayout()
+        for t in ("GİZLİ", "TASLAK", "ÖRNEK", "KOPYA", "ONAYLANDI"):
+            b = QtWidgets.QPushButton(t)
+            b.clicked.connect(lambda _=False, t=t: self.metin.setText(t))
+            hizli.addWidget(b)
+        f.addRow("Metin:", self.metin)
+        f.addRow("", hizli)
+        f.addRow("Yazı tipi:", self.aile)
+        f.addRow("Boyut:", self.boyut)
+        f.addRow("", bi)
+        self.sekme.addTab(m, "Metin filigranı")
+        # resim sekmesi
+        r = QtWidgets.QWidget()
+        f2 = QtWidgets.QFormLayout(r)
+        self.resim_btn = QtWidgets.QPushButton("Resim seç…")
+        self.resim_btn.clicked.connect(self._resim_sec)
+        self.olcek = QtWidgets.QSpinBox()
+        self.olcek.setRange(5, 100)
+        self.olcek.setValue(50)
+        self.olcek.setSuffix(" % (sayfa genişliğine göre)")
+        f2.addRow("Resim:", self.resim_btn)
+        f2.addRow("Boyut:", self.olcek)
+        self.sekme.addTab(r, "Resim filigranı")
+        sol.addWidget(self.sekme)
+        # ortak
+        g = QtWidgets.QGroupBox("Yerleşim")
+        f3 = QtWidgets.QFormLayout(g)
+        self.saydam = QtWidgets.QSpinBox()
+        self.saydam.setRange(5, 100)
+        self.saydam.setValue(30)
+        self.saydam.setSuffix(" %")
+        self.aci = QtWidgets.QSpinBox()
+        self.aci.setRange(-180, 180)
+        self.aci.setValue(45)
+        self.aci.setSuffix("°")
+        self.konum = QtWidgets.QComboBox()
+        for k, ad in KONUMLAR.items():
+            self.konum.addItem(ad, k)
+        self.dosen = QtWidgets.QCheckBox("Sayfayı döşe (tekrarla)")
+        self.arkada = QtWidgets.QRadioButton("Yazının arkasında")
+        self.onde = QtWidgets.QRadioButton("Yazının önünde")
+        self.arkada.setChecked(True)
+        ao = QtWidgets.QHBoxLayout()
+        ao.addWidget(self.arkada)
+        ao.addWidget(self.onde)
+        self.aralik = QtWidgets.QLineEdit()
+        self.aralik.setPlaceholderText(f"Boş = tüm sayfalar (1-{doc.page_count}). Örnek: 1-3, 5")
+        f3.addRow("Örtücülük:", self.saydam)
+        f3.addRow("Açı:", self.aci)
+        f3.addRow("Konum:", self.konum)
+        f3.addRow("", self.dosen)
+        f3.addRow("Katman:", ao)
+        f3.addRow("Sayfalar:", self.aralik)
+        sol.addWidget(g)
+        sol.addStretch(1)
+        sol.addWidget(_dugmeler(self, "Ekle"))
+        ana.addLayout(sol, 1)
+        self.onizleme = QtWidgets.QLabel()
+        self.onizleme.setAlignment(Qt.AlignCenter)
+        self.onizleme.setMinimumWidth(340)
+        self.onizleme.setStyleSheet("background:#5f6368;")
+        ana.addWidget(self.onizleme)
+        self.zaman = QtCore.QTimer(self)
+        self.zaman.setSingleShot(True)
+        self.zaman.setInterval(300)
+        self.zaman.timeout.connect(self._onizle)
+        for w in (self.metin,):
+            w.textChanged.connect(lambda *_: self.zaman.start())
+        for w in (self.aile, self.konum):
+            w.currentIndexChanged.connect(lambda *_: self.zaman.start())
+        for w in (self.boyut, self.saydam, self.aci, self.olcek):
+            w.valueChanged.connect(lambda *_: self.zaman.start())
+        for w in (self.kalin, self.italik, self.dosen, self.arkada):
+            w.toggled.connect(lambda *_: self.zaman.start())
+        self.renk.degisti.connect(lambda *_: self.zaman.start())
+        self.sekme.currentChanged.connect(lambda *_: self.zaman.start())
+        QtCore.QTimer.singleShot(30, self._onizle)
+
+    def _resim_sec(self):
+        yol, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Filigran resmi", "",
+                                                       "Resimler (*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff)")
+        if yol:
+            with open(yol, "rb") as f:
+                self.resim_veri = f.read()
+            self.resim_btn.setText(os.path.basename(yol))
+            self.zaman.start()
+
+    def sayfalar(self):
+        return I.duz_liste(I.aralik_coz(self.aralik.text(), self.doc.page_count))
+
+    def uygula(self, doc, sayfalar):
+        from . import filigran
+        ortak = dict(sayfalar=sayfalar, saydam=self.saydam.value() / 100, aci=self.aci.value(),
+                     konum=self.konum.currentData(), arkada=self.arkada.isChecked(), dosen=self.dosen.isChecked())
+        if self.sekme.currentIndex() == 0:
+            if not self.metin.text().strip():
+                raise ValueError("Filigran metni boş.")
+            return filigran.metin_filigrani_ekle(doc, self.metin.text(), aile=self.aile.currentText(),
+                                                 boyut=self.boyut.value(), renk=tuple(self.renk.renk() or (0.6,) * 3),
+                                                 kalin=self.kalin.isChecked(), italik=self.italik.isChecked(),
+                                                 **ortak)
+        if not self.resim_veri:
+            raise ValueError("Önce bir resim seç.")
+        return filigran.resim_filigrani_ekle(doc, self.resim_veri, olcek=self.olcek.value() / 100, **ortak)
+
+    def _onizle(self):
+        try:
+            kopya = pymupdf.open()
+            kopya.insert_pdf(self.doc, from_page=self.gecerli, to_page=self.gecerli)
+            self.uygula(kopya, [0])
+            pix = kopya[0].get_pixmap(dpi=45, alpha=False)
+            self.onizleme.setPixmap(QtGui.QPixmap.fromImage(pixmap_to_qimage(pix)))
+        except Exception as e:  # noqa: BLE001
+            self.onizleme.setText(f"<span style='color:#fff'>{e}</span>")
+
+
+class FiligranKaldirDiyalog(QtWidgets.QDialog):
+    def __init__(self, ust, adaylar):
+        super().__init__(ust)
+        self.setWindowTitle("Filigranı kaldır")
+        self.resize(640, 380)
+        self.adaylar = adaylar
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.addWidget(QtWidgets.QLabel("Bulunan filigranlar. Kaldırılacakları işaretle:"))
+        self.liste = QtWidgets.QListWidget()
+        guven = {"yuksek": "kesin", "orta": "büyük olasılıkla", "dusuk": "belki (logo olabilir)"}
+        for a in adaylar:
+            n = len(a.get("sayfalar", []))
+            it = QtWidgets.QListWidgetItem(f"{a['aciklama']}  —  {n} sayfa  ·  {guven.get(a.get('guven'), '')}")
+            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+            it.setCheckState(Qt.Checked if a.get("guven") in ("yuksek", "orta") else Qt.Unchecked)
+            self.liste.addItem(it)
+        lay.addWidget(self.liste, 1)
+        bilgi = QtWidgets.QLabel("<small>Not: sayfa içeriğine düz yazı olarak gömülmüş filigranlar her zaman "
+                                 "ayrı bir nesne olarak tanınamaz. Böyle bir filigranı \"Seç / Taşı\" aracıyla "
+                                 "seçip silebilirsin.</small>")
+        bilgi.setWordWrap(True)
+        lay.addWidget(bilgi)
+        lay.addWidget(_dugmeler(self, "Kaldır"))
+
+    def secilenler(self):
+        return [a for i, a in enumerate(self.adaylar) if self.liste.item(i).checkState() == Qt.Checked]

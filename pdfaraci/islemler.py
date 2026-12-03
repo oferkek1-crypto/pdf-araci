@@ -68,7 +68,10 @@ def kaydet(doc, yol, sifre=None):
         ayar.update(encryption=pymupdf.PDF_ENCRYPT_AES_256,
                     user_pw=sifre, owner_pw=sifre,
                     permissions=-1)
-    veri = doc.tobytes(**ayar)
+    # garbage=3 nesne numaralarını yeniden dizer; açık belge (seçimler, geri al) etkilenmesin diye kopyadan
+    kopya = pymupdf.open("pdf", doc.tobytes())
+    veri = kopya.tobytes(**ayar)
+    kopya.close()
     gecici = yol + ".tmp_kayit"
     with open(gecici, "wb") as f:
         f.write(veri)

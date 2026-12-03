@@ -1,7 +1,7 @@
-﻿PDF Aracı — Taşınabilir sürüm
+﻿Pedefe — Taşınabilir sürüm
 =============================
 
-Kurulum gerekmez. PDFAraci.exe dosyasına çift tıkla.
+Kurulum gerekmez. Pedefe.exe dosyasına çift tıkla.
 Klasörü USB belleğe kopyalayıp başka bilgisayarda da kullanabilirsin.
 Ayarlar bu klasördeki ayarlar.ini dosyasında tutulur.
 

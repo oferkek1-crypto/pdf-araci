@@ -1,2 +1,2 @@
-"""PDF Aracı: Windows için PDF okuma, düzenleme, birleştirme ve ayıklama."""
-__version__ = "1.1.0"
+"""Pedefe: Windows için PDF okuma, düzenleme, oluşturma, birleştirme ve dönüştürme."""
+__version__ = "1.2.0"

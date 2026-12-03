@@ -24,7 +24,7 @@ def kullanici_klasoru():
         kok = os.environ.get("APPDATA") or os.path.expanduser("~")
     else:
         kok = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-    return os.path.join(kok, "PDFAraci", "fonts")
+    return os.path.join(kok, "Pedefe", "fonts")
 
 
 # Programla gelen (açık lisanslı) yazı tipleri
@@ -169,22 +169,25 @@ class Kayit:
                 d = {k: v for k, v in d.items() if v}
                 if d.get("r"):
                     self.aileler[ad] = Aile(ad, d, "Sistem")
-        k = kullanici_klasoru()
-        if os.path.isdir(k):
+        eski = os.path.join(os.path.dirname(os.path.dirname(kullanici_klasoru())), "PDFAraci", "fonts")
+        for k in (eski, kullanici_klasoru()):  # eski "PDF Aracı" klasörü de taranır
+            if not os.path.isdir(k):
+                continue
             for dosya in sorted(os.listdir(k)):
-                if dosya.lower().endswith((".ttf", ".otf")):
-                    yol = os.path.join(k, dosya)
-                    try:
-                        ad, stil = _dosyadan_aile(yol)
-                    except Exception:  # noqa: BLE001
-                        continue
-                    a = self.aileler.get(ad)
-                    if a is None or a.kaynak != "Eklenen":
-                        a = Aile(ad, {}, "Eklenen")
-                        self.aileler[ad] = a
-                    a.dosyalar[stil] = yol
-                    if "r" not in a.dosyalar:
-                        a.dosyalar["r"] = yol
+                if not dosya.lower().endswith((".ttf", ".otf")):
+                    continue
+                yol = os.path.join(k, dosya)
+                try:
+                    ad, stil = _dosyadan_aile(yol)
+                except Exception:  # noqa: BLE001
+                    continue
+                a = self.aileler.get(ad)
+                if a is None or a.kaynak != "Eklenen":
+                    a = Aile(ad, {}, "Eklenen")
+                    self.aileler[ad] = a
+                a.dosyalar[stil] = yol
+                if "r" not in a.dosyalar:
+                    a.dosyalar["r"] = yol
 
     def adlar(self):
         return sorted(self.aileler, key=lambda s: s.lower())

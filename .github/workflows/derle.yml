@@ -44,7 +44,7 @@ jobs:
       - name: PyInstaller
         shell: bash
         run: >
-          pyinstaller --noconfirm --clean --windowed --name PDFAraci
+          pyinstaller --noconfirm --clean --windowed --name Pedefe
           --icon kurulum/pdfaraci.ico
           --add-data "pdfaraci/fonts;pdfaraci/fonts"
           --add-data "${{ steps.surum.outputs.qt }}/translations/qtbase_tr.qm;PySide2/translations"
@@ -58,7 +58,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          ./dist/PDFAraci/PDFAraci.exe --oztest > oztest.txt 2>&1; kod=$?
+          ./dist/Pedefe/Pedefe.exe --oztest > oztest.txt 2>&1; kod=$?
           cat oztest.txt
           grep -q "OZTEST TAMAM" oztest.txt && [ $kod -eq 0 ]
 
@@ -71,16 +71,16 @@ jobs:
           & $iscc "/DSurum=$v" kurulum\kurulum.iss
           if ($LASTEXITCODE -ne 0) { exit 1 }
           New-Item -ItemType Directory -Force tasinabilir | Out-Null
-          Copy-Item dist\PDFAraci "tasinabilir\PDFAraci_$v" -Recurse
-          New-Item -ItemType File "tasinabilir\PDFAraci_$v\TASINABILIR" | Out-Null
-          Copy-Item kurulum\BENI_OKU.txt "tasinabilir\PDFAraci_$v\BENİ OKU.txt"
-          Compress-Archive -Path "tasinabilir\PDFAraci_$v" -DestinationPath "cikti\PDFAraci_Tasinabilir_$v.zip"
+          Copy-Item dist\Pedefe "tasinabilir\Pedefe_$v" -Recurse
+          New-Item -ItemType File "tasinabilir\Pedefe_$v\TASINABILIR" | Out-Null
+          Copy-Item kurulum\BENI_OKU.txt "tasinabilir\Pedefe_$v\BENİ OKU.txt"
+          Compress-Archive -Path "tasinabilir\Pedefe_$v" -DestinationPath "cikti\Pedefe_Tasinabilir_$v.zip"
           Copy-Item kurulum\BENI_OKU.txt "cikti\BENİ OKU.txt"
           Get-ChildItem cikti
 
       - uses: actions/upload-artifact@v4
         with:
-          name: PDFAraci-${{ steps.surum.outputs.v }}
+          name: Pedefe-${{ steps.surum.outputs.v }}
           path: cikti/*
 
       - name: Sürüm yayını (etiketle)
@@ -89,5 +89,5 @@ jobs:
         with:
           files: cikti/*
           body: |
-            **Taşınabilir:** `PDFAraci_Tasinabilir_${{ steps.surum.outputs.v }}.zip` indir, sağ tık → Özellikler → *Engellemeyi kaldır* → Tümünü ayıkla → `PDFAraci.exe`.
-            **Kurulum:** `PDFAraci_Kurulum_${{ steps.surum.outputs.v }}.exe`.
+            **Taşınabilir:** `Pedefe_Tasinabilir_${{ steps.surum.outputs.v }}.zip` indir, sağ tık → Özellikler → *Engellemeyi kaldır* → Tümünü ayıkla → `Pedefe.exe`.
+            **Kurulum:** `Pedefe_Kurulum_${{ steps.surum.outputs.v }}.exe`.

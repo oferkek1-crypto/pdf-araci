@@ -1,4 +1,4 @@
-"""PDF Aracı başlatıcı."""
+"""Pedefe başlatıcı."""
 import sys
 
 from pdfaraci.arayuz import calistir

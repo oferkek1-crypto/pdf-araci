@@ -1,4 +1,4 @@
-"""PDF Aracı ana penceresi."""
+"""Pedefe ana penceresi."""
 import json
 import os
 import sys
@@ -9,19 +9,21 @@ from . import __version__
 from . import bilesenler as B
 from . import diyaloglar as D
 from . import disaaktar
+from . import icerik as C
 from . import islemler as I
 from . import nesneler as N
 from . import olustur as O
 from .qt import (QAction, QActionGroup, QShortcut, QtCore, QtGui, QtPrintSupport,
                  QtWidgets, Qt, Signal, exec_, olay_konumu)
 
-UYGULAMA = "PDF Aracı"
+UYGULAMA = "Pedefe"
 GERI_AL_SINIRI = 30
 KUCUK_RESIM_OLCEK = 0.18
 TUTAMAC = 5  # px
 
 ARACLAR = {
-    "sec": ("Seç / Taşı", "Nesneyi seç, sürükleyerek taşı, köşesinden boyutlandır. Çift tık: düzenle. Del: sil"),
+    "sec": ("Seç / Taşı", "Nesneyi ya da PDF'nin kendi şeklini/resmini/yazısını seç, sürükleyerek taşı, "
+                          "köşesinden boyutlandır. Çift tık: düzenle. Del: sil. Ctrl+Shift+L: kilitle"),
     "metinsec": ("Metin kopyala", "Alan seç: içindeki metin panoya kopyalanır"),
     "metin": ("Metin kutusu", "Tıkla ya da alan çiz: biçimli, taşınabilir metin kutusu"),
     "duzenle": ("Metni düzenle", "PDF'deki bir yazının üstünden alan çiz: taşınabilir, düzenlenebilir olur"),
@@ -37,15 +39,19 @@ ARACLAR = {
 FOSFORLU_ALT = {"vurgu": "Metni vurgula", "alt": "Altını çiz", "ustu": "Üstünü çiz",
                 "dalga": "Dalgalı altını çiz", "serbest": "Serbest fosforlu", "alan": "Alanı boya"}
 SEKIL_ALT = {"cizgi": "Düz çizgi", "kesikcizgi": "Kesikli çizgi", "ok": "Ok", "ciftok": "Çift yönlü ok",
-             "dikdortgen": "Dikdörtgen", "elips": "Daire / elips", "tik": "Doğru işareti ✓",
-             "carpi": "Yanlış işareti ✗", "yildiz": "Yıldız ★"}
+             "dikdortgen": "Dikdörtgen", "elips": "Daire / elips", "yuvarlak": "Yuvarlak köşeli dikdörtgen",
+             "ucgen": "Üçgen", "dik_ucgen": "Dik üçgen", "elmas": "Eşkenar dörtgen", "besgen": "Beşgen",
+             "altigen": "Altıgen", "ok_sag": "Blok ok", "bulut": "Konuşma balonu",
+             "tik": "Doğru işareti ✓", "carpi": "Yanlış işareti ✗", "yildiz": "Yıldız ★"}
+OZEL_SEKILLER = ("yuvarlak", "ucgen", "dik_ucgen", "elmas", "besgen", "altigen", "ok_sag", "bulut")
 SURUKLEMELI = {"metinsec", "metin", "duzenle", "fosforlu", "kalem", "sekil", "beyaz", "resim", "imza"}
 CIZGI_ALT = ("cizgi", "kesikcizgi", "ok", "ciftok")
+WORD_UZANTILARI = (".docx", ".doc", ".rtf", ".odt", ".txt")
 
 VARSAYILAN_STIL = {
     "kalem": {"renk": [0.05, 0.28, 0.63], "kalinlik": 2.0, "saydam": 1.0},
     "sekil": {"renk": [0.78, 0.16, 0.16], "dolgu": None, "kalinlik": 2.0, "kesik": "duz",
-              "uc1": "yok", "uc2": "kapali", "saydam": 1.0},
+              "uc1": "yok", "uc2": "kapali", "saydam": 1.0, "doku": "duz"},
     "fosforlu": {"renk": [1, 1, 0], "kalinlik": 14.0, "saydam": 0.45},
 }
 
@@ -56,7 +62,7 @@ def ayar_nesnesi():
         kok = os.path.dirname(sys.executable)
         if os.path.isfile(os.path.join(kok, "TASINABILIR")):
             return QtCore.QSettings(os.path.join(kok, "ayarlar.ini"), QtCore.QSettings.IniFormat)
-    return QtCore.QSettings("PDFAraci", "PDFAraci")
+    return QtCore.QSettings("Pedefe", "Pedefe")
 
 
 def pixmap_to_qimage(pix):
@@ -100,8 +106,37 @@ class SayfaWidget(QtWidgets.QWidget):
         self.no = no
         self.resim = None
         self.s = None  # sürükleme durumu
+        self.icerik_listesi = None  # sayfanın kendi nesneleri (önbellek)
+        self.uzerindeki = None  # fare altındaki PDF nesnesi
         self.setMouseTracking(True)
         self.boyut_ayarla()
+
+    def icerik(self):
+        if self.icerik_listesi is None:
+            try:
+                self.icerik_listesi = C.ogeler(self.pencere.doc[self.no])
+            except Exception:  # noqa: BLE001
+                self.icerik_listesi = []
+        return self.icerik_listesi
+
+    def icerik_noktada(self, qp):
+        page = self.pencere.doc[self.no]
+        p = N.gorselden(page, self.pt(qp))
+        tol = self._tol()
+        adaylar = []
+        alan_sinir = 0.6 * page.rect.get_area()
+        for o in self.icerik():
+            r = o["u"] + (-tol, -tol, tol, tol)
+            if p in r:
+                alan = max(o["u"].width, 1) * max(o["u"].height, 1)
+                oncelik = {"yazi": 0, "cizim": 1, "resim": 2}[o["tur"]]
+                if o["tur"] == "cizim" and alan > alan_sinir:
+                    oncelik = 3
+                adaylar.append((oncelik, alan, o))
+        if not adaylar:
+            return None
+        adaylar.sort(key=lambda t: (t[0], t[1]))
+        return adaylar[0][2]
 
     def boyut_ayarla(self):
         r = self.pencere.doc[self.no].rect
@@ -136,10 +171,14 @@ class SayfaWidget(QtWidgets.QWidget):
             return None
         return N.gorsel_sinir(self.pencere.doc, self.no, s[1])
 
+    def _icerik_secim(self):
+        s = self.pencere.icerik_secim
+        return s[1] if s and s[0] == self.no else None
+
     def _tutamaclar(self):
         """[(ad, QRectF)] seçili nesnenin tutamakları."""
         s = self._secim()
-        if not s or self.pencere.arac != "sec":
+        if not s or self.pencere.arac != "sec" or N.kilitli_mi(self.pencere.doc, self.no, s[1]):
             return []
         z = self.pencere.zoom
         uc = N.cizgi_uclari(self.pencere.doc, self.no, s[1])
@@ -182,7 +221,42 @@ class SayfaWidget(QtWidgets.QWidget):
             if (no, r) == self.pencere.aktif_sonuc():
                 renk = QtGui.QColor(255, 60, 0, 150)
             p.fillRect(_qr(r, z), renk)
+        page = self.pencere.doc[self.no]
+        turuncu = QtGui.QColor("#ef6c00")
+        if self.pencere.nesneleri_goster and self.pencere.arac == "sec":
+            renkler = {"yazi": QtGui.QColor(46, 125, 50, 150), "cizim": QtGui.QColor(239, 108, 0, 150),
+                       "resim": QtGui.QColor(106, 27, 154, 150)}
+            for o in self.icerik():
+                p.setPen(QtGui.QPen(renkler[o["tur"]], 1, Qt.DotLine))
+                p.setBrush(Qt.NoBrush)
+                p.drawRect(_qr(C.gorsel_kutu(page, o), z))
+        for o, kalin in ((self.uzerindeki, 1.0), (self._icerik_secim(), 1.8)):
+            if o is None or self.pencere.arac != "sec" or (self.s and self.s["mod"] == "tasi"):
+                continue
+            q = _qr(C.gorsel_kutu(page, o), z).adjusted(-2, -2, 2, 2)
+            p.setPen(QtGui.QPen(turuncu, kalin, Qt.DashLine))
+            p.setBrush(QtGui.QColor(239, 108, 0, 18 if kalin < 1.5 else 30))
+            p.drawRect(q)
+            if kalin > 1.5:
+                etiket = C.oge_adi(o) + "  — sürükle: taşı · çift tık: düzenle"
+                f = p.font()
+                f.setPointSizeF(8)
+                p.setFont(f)
+                gen = p.fontMetrics().horizontalAdvance(etiket) if hasattr(p.fontMetrics(), "horizontalAdvance") \
+                    else p.fontMetrics().width(etiket)
+                kutu = QtCore.QRectF(q.left(), max(0, q.top() - 16), gen + 10, 15)
+                p.fillRect(kutu, turuncu)
+                p.setPen(QtGui.QColor("white"))
+                p.drawText(kutu, Qt.AlignCenter, etiket)
         r = self._secim_kutusu()
+        if r is not None and not (self.s and self.s["mod"] in ("tasi", "boyut")):
+            if N.kilitli_mi(self.pencere.doc, self.no, self._secim()[1]):
+                q = _qr(r, z)
+                p.setPen(QtGui.QPen(QtGui.QColor("#757575"), 1.2, Qt.DashLine))
+                p.setBrush(Qt.NoBrush)
+                p.drawRect(q.adjusted(-2, -2, 2, 2))
+                p.drawPixmap(int(q.right() - 6), int(q.top() - 10), B.ikon("kilit").pixmap(16, 16))
+                r = None
         if r is not None and not (self.s and self.s["mod"] in ("tasi", "boyut")):
             p.setPen(QtGui.QPen(QtGui.QColor("#1565c0"), 1.2, Qt.DashLine))
             p.setBrush(Qt.NoBrush)
@@ -308,15 +382,20 @@ class SayfaWidget(QtWidgets.QWidget):
                     return
             xr = N.noktadaki(pc.doc, self.no, self.pt(pos), tolerans=self._tol())
             pc.sec(self.no, xr)
+            if xr is None:
+                o = self.icerik_noktada(pos)
+                pc.icerik_sec(self.no, o)
+                if o is not None:
+                    kutu = _qr(C.gorsel_kutu(pc.doc[self.no], o), pc.zoom)
+                    self.s = {"mod": "tasi", "bas": pos, "son": pos, "kutu": kutu,
+                              "hayalet": self._hayalet(kutu), "icerik": o}
+                return
+            if N.kilitli_mi(pc.doc, self.no, xr):
+                pc.durum.showMessage("Bu nesne kilitli. Taşımak için sağ tık → Kilidi aç (Ctrl+Shift+L).", 5000)
+                return
             if xr is not None:
                 kutu = _qr(N.gorsel_sinir(pc.doc, self.no, xr), pc.zoom)
-                hay = None
-                if self.resim is not None:
-                    dpr = self.resim.devicePixelRatio()
-                    hay = self.resim.copy(QtCore.QRect(int(kutu.x() * dpr), int(kutu.y() * dpr),
-                                                       int(kutu.width() * dpr) + 1, int(kutu.height() * dpr) + 1))
-                    hay.setDevicePixelRatio(dpr)
-                self.s = {"mod": "tasi", "bas": pos, "son": pos, "kutu": kutu, "hayalet": hay}
+                self.s = {"mod": "tasi", "bas": pos, "son": pos, "kutu": kutu, "hayalet": self._hayalet(kutu)}
             return
         if arac == "silgi":
             xr = N.noktadaki(pc.doc, self.no, self.pt(pos), tolerans=self._tol())
@@ -329,10 +408,30 @@ class SayfaWidget(QtWidgets.QWidget):
         if arac in SURUKLEMELI:
             self.s = {"mod": "olustur", "bas": pos, "son": pos, "noktalar": [pos]}
 
+    def _hayalet(self, kutu):
+        if self.resim is None:
+            return None
+        dpr = self.resim.devicePixelRatio()
+        hay = self.resim.copy(QtCore.QRect(int(kutu.x() * dpr), int(kutu.y() * dpr),
+                                           int(kutu.width() * dpr) + 1, int(kutu.height() * dpr) + 1))
+        hay.setDevicePixelRatio(dpr)
+        return hay
+
+    def leaveEvent(self, ev):
+        if self.uzerindeki is not None:
+            self.uzerindeki = None
+            self.update()
+
     def mouseMoveEvent(self, ev):
         pos = olay_konumu(ev)
         if self.s is None:
             if self.pencere.arac == "sec":
+                xr = N.noktadaki(self.pencere.doc, self.no, self.pt(pos), tolerans=self._tol())
+                yeni = None if xr is not None else self.icerik_noktada(pos)
+                if (yeni is None) != (self.uzerindeki is None) or (yeni is not None and self.uzerindeki is not None
+                                                                     and yeni["u"] != self.uzerindeki["u"]):
+                    self.uzerindeki = yeni
+                    self.update()
                 imlec = Qt.ArrowCursor
                 for ad, t in self._tutamaclar():
                     if t.contains(pos):
@@ -362,8 +461,11 @@ class SayfaWidget(QtWidgets.QWidget):
         self.update()
         if s["mod"] == "tasi":
             d = pos - s["bas"]
-            if abs(d.x()) + abs(d.y()) >= 2 and pc.secim:
-                pc.nesne_tasi(self.no, pc.secim[1], d.x() / z, d.y() / z)
+            if abs(d.x()) + abs(d.y()) >= 2:
+                if s.get("icerik") is not None:
+                    pc.icerik_tasi(self.no, s["icerik"], d.x() / z, d.y() / z)
+                elif pc.secim:
+                    pc.nesne_tasi(self.no, pc.secim[1], d.x() / z, d.y() / z)
             return
         if s["mod"] == "boyut":
             if not pc.secim:
@@ -389,10 +491,14 @@ class SayfaWidget(QtWidgets.QWidget):
         if pc.arac not in ("sec", "metin"):
             return
         xr = N.noktadaki(pc.doc, self.no, self.pt(olay_konumu(ev)), tolerans=self._tol())
+        self.s = None
         if xr is not None:
-            self.s = None
             pc.sec(self.no, xr)
             pc.nesne_duzenle(self.no, xr)
+        elif pc.arac == "sec":
+            o = self.icerik_noktada(olay_konumu(ev))
+            if o is not None:
+                pc.icerik_duzenle(self.no, o)
 
     def _sag_tik(self, pos, ev):
         pc = self.pencere
@@ -410,8 +516,28 @@ class SayfaWidget(QtWidgets.QWidget):
                 menu.addAction("Öne getir", lambda: pc.nesne_one(self.no, xr))
                 if spec["tur"] not in ("metin", "resim", "not"):
                     menu.addAction("Geçerli stili uygula", lambda: pc.stili_uygula(self.no, xr))
+            if N.kilitli_mi(pc.doc, self.no, xr):
+                menu.addAction(B.ikon("kilit_acik"), "Kilidi aç (Ctrl+Shift+L)", lambda: pc.nesne_kilitle(self.no, xr, False))
+            else:
+                menu.addAction(B.ikon("kilit"), "Konumunu kilitle (Ctrl+Shift+L)",
+                               lambda: pc.nesne_kilitle(self.no, xr, True))
+            if spec and spec["tur"] in ("vektor", "dikdortgen", "elips", "cokgen"):
+                sm = menu.addMenu("Şeklini değiştir")
+                for k, ad in N.SEKIL_TURLERI.items():
+                    sm.addAction(ad, lambda k=k: pc.nesne_sekil(self.no, xr, k))
             menu.addAction("Sil (Del)", lambda: pc.nesne_sil(self.no, xr))
             menu.addSeparator()
+        elif pc.arac == "sec":
+            o = self.icerik_noktada(pos)
+            if o is not None:
+                pc.icerik_sec(self.no, o)
+                baslik = menu.addAction(C.oge_adi(o))
+                baslik.setEnabled(False)
+                if o["tur"] == "yazi":
+                    menu.addAction("Yazıyı düzenle…", lambda: pc.icerik_duzenle(self.no, o))
+                menu.addAction("Düzenlenebilir nesneye çevir", lambda: pc.icerik_cevir(self.no, o))
+                menu.addAction("Sil", lambda: pc.icerik_sil(self.no, o))
+                menu.addSeparator()
         page = pc.doc[self.no]
         nokta = self.pt(pos)
         menu.addAction("Buraya metin kutusu ekle…",
@@ -464,9 +590,12 @@ class AnaPencere(QtWidgets.QMainWindow):
         self.arac = "sec"
         self.alt = {"fosforlu": "vurgu", "sekil": "ok"}
         self.secim = None
+        self.icerik_secim = None  # (sayfa, PDF'nin kendi nesnesi)
+        self.nesneleri_goster = False
         self.kilavuz = 0
         self.imza_veri = None
         self.arama_sonuclari, self.arama_indeks, self.arama_metni = [], -1, ""
+        self.onerilen_ad = None
         self._kucuk_sira = []
         self.stil = json.loads(json.dumps(VARSAYILAN_STIL))
         try:
@@ -540,6 +669,17 @@ class AnaPencere(QtWidgets.QMainWindow):
         self.a_bul = E("Bul…", lambda: (self.arama.setFocus(), self.arama.selectAll()), "Ctrl+F")
         self.a_kopyala = E("Sayfa metnini kopyala", self.sayfa_metni_kopyala)
         self.a_yazitipi = E("Yazı tipi ekle…", self.yazi_tipi_ekle)
+        self.a_kilit = E("Seçili nesneyi kilitle / kilidi aç", self.kilit_degistir, "Ctrl+Shift+L", ikon="kilit")
+        self.a_hepsini_kilitle = E("Sayfadaki tüm nesneleri kilitle", lambda: self.sayfa_kilitle(True))
+        self.a_hepsini_ac = E("Sayfadaki tüm kilitleri aç", lambda: self.sayfa_kilitle(False))
+        self.a_goster = E("PDF nesnelerini göster", self.nesneleri_goster_degistir, "Ctrl+Shift+G",
+                          ipucu="Sayfadaki yazıları (yeşil), şekilleri (turuncu) ve resimleri (mor) çerçeveler")
+        self.a_goster.setCheckable(True)
+        self.a_ayristir = E("Bu sayfayı nesnelere ayır…", self.sayfayi_ayristir,
+                            ipucu="Sayfadaki tüm şekil ve resimleri taşınabilir, düzenlenebilir nesnelere çevirir")
+        self.a_wordpdf = E("Word belgesini PDF'ye çevir…", self.word_pdf_cevir, "Ctrl+Shift+D", ikon="word")
+        self.a_filigran = E("Filigran ekle…", self.filigran_ekle, ikon="filigran")
+        self.a_filigran_kaldir = E("Filigranı kaldır…", self.filigran_kaldir)
 
         self.a_yak = E("Yakınlaştır", lambda: self.zoom_ayarla(self.zoom * 1.25), "Ctrl++")
         self.a_uzak = E("Uzaklaştır", lambda: self.zoom_ayarla(self.zoom / 1.25), "Ctrl+-")
@@ -575,7 +715,7 @@ class AnaPencere(QtWidgets.QMainWindow):
 
         mb = self.menuBar()
         m = mb.addMenu("&Dosya")
-        self._menu_doldur(m, (self.a_yeni, self.a_ac))
+        self._menu_doldur(m, (self.a_yeni, self.a_ac, self.a_wordpdf))
         self.son_menu = m.addMenu("Son açılanlar")
         self.son_menu.aboutToShow.connect(self._son_menu_doldur)
         self._menu_doldur(m, (None, self.a_kaydet, self.a_farkli, self.a_duz, self.a_sifreli, self.a_kucult,
@@ -583,10 +723,11 @@ class AnaPencere(QtWidgets.QMainWindow):
                               None, self.a_bilgi, self.a_kapat, self.a_cikis))
         m = mb.addMenu("Dü&zen")
         self._menu_doldur(m, (self.a_geri, self.a_ileri, None, self.a_yapistir, self.a_sil, self.a_cogalt, None,
+                              self.a_kilit, self.a_hepsini_kilitle, self.a_hepsini_ac, None,
                               self.a_bul, self.a_kopyala, None, self.a_yazitipi))
         m = mb.addMenu("&Görünüm")
         self._menu_doldur(m, (self.a_yak, self.a_uzak, None, self.a_genislik, self.a_sayfa,
-                              self.a_gercek, None, self.a_tam))
+                              self.a_gercek, None, self.a_tam, None, self.a_goster))
         km = m.addMenu("Sütun kılavuzu")
         self.kilavuz_grup = QActionGroup(self)
         for n, ad in ((0, "Yok"), (1, "Kenar boşlukları"), (2, "2 sütun"), (3, "3 sütun"), (4, "4 sütun")):
@@ -609,10 +750,10 @@ class AnaPencere(QtWidgets.QMainWindow):
         m = mb.addMenu("&Sayfa")
         self._menu_doldur(m, (self.a_tumunu_sec, None, self.a_sag, self.a_sol, self.a_sayfa_sil, None,
                               self.a_ayikla, self.a_aralik_ayikla, None, self.a_bos, self.a_pdf_ekle,
-                              self.a_resim_sayfa))
+                              self.a_resim_sayfa, None, self.a_ayristir))
         m = mb.addMenu("&Araçlar")
-        self._menu_doldur(m, (self.a_birlestir, self.a_bol, None, self.a_resme, self.a_resimden,
-                              self.a_word, self.a_metin_aktar))
+        self._menu_doldur(m, (self.a_birlestir, self.a_bol, None, self.a_filigran, self.a_filigran_kaldir, None,
+                              self.a_wordpdf, self.a_word, self.a_resme, self.a_resimden, self.a_metin_aktar))
         m = mb.addMenu("&Yardım")
         self._menu_doldur(m, (self.a_kisayol, self.a_hakkinda))
 
@@ -650,7 +791,8 @@ class AnaPencere(QtWidgets.QMainWindow):
         self.sayfa_toplam = QtWidgets.QLabel(" / 0 ")
         tb.addWidget(self.sayfa_toplam)
         tb.addSeparator()
-        for a in (self.a_birlestir, self.a_bol, self.a_ayikla, self.a_word):
+        self.a_filigran.setIconText("Filigran")
+        for a in (self.a_birlestir, self.a_bol, self.a_ayikla, self.a_word, self.a_filigran):
             tb.addAction(a)
         bosluk = QtWidgets.QWidget()
         bosluk.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Preferred)
@@ -702,6 +844,8 @@ class AnaPencere(QtWidgets.QMainWindow):
                 dugme.setIconSize(QtCore.QSize(22, 22))
                 menu = QtWidgets.QMenu(dugme)
                 for alt_k, alt_ad in altlar.items():
+                    if anahtar == "sekil" and alt_k == "tik":
+                        menu.addSeparator()
                     ma = menu.addAction(B.ikon(alt_k if anahtar == "sekil" else "fosforlu"), alt_ad)
                     ma.triggered.connect(lambda _=False, k=anahtar, ak=alt_k: self.alt_sec(k, ak))
                 dugme.setMenu(menu)
@@ -731,11 +875,19 @@ class AnaPencere(QtWidgets.QMainWindow):
         self.w_saydam.setRange(10, 100)
         self.w_saydam.setSuffix(" %")
         self.w_saydam.setToolTip("Örtücülük (100 = tam)")
+        self.w_doku = B.DokuKutusu()
+        self.w_sekil = QtWidgets.QComboBox()
+        self.w_sekil.setToolTip("Seçili şeklin biçimini değiştir")
+        self.w_sekil.addItem("Şekli değiştir…", None)
+        for k, ad in N.SEKIL_TURLERI.items():
+            self.w_sekil.addItem(B.ikon(k), ad, k)
+        self.w_sekil.activated.connect(self._sekil_secildi)
         self.stil_eylem = {}
         for ad, w, et in (("renk", self.w_renk, None), ("dolgu", self.w_dolgu, None),
                           ("kalinlik", self.w_kalin, "Fırça:"), ("kesik", self.w_kesik, "Çizgi:"),
                           ("uc1", self.w_uc1, "Uçlar:"), ("uc2", self.w_uc2, None),
-                          ("saydam", self.w_saydam, "Örtücülük:")):
+                          ("saydam", self.w_saydam, "Örtücülük:"), ("doku", self.w_doku, "Doku:"),
+                          ("sekil", self.w_sekil, None)):
             eylemler = []
             if et:
                 eylemler.append(tb3.addWidget(QtWidgets.QLabel(" " + et)))
@@ -757,6 +909,7 @@ class AnaPencere(QtWidgets.QMainWindow):
         self.w_uc1.degisti.connect(lambda v: self._stil_degisti("uc1", v))
         self.w_uc2.degisti.connect(lambda v: self._stil_degisti("uc2", v))
         self.w_saydam.valueChanged.connect(lambda v: self._stil_degisti("saydam", v / 100))
+        self.w_doku.degisti.connect(lambda v: self._stil_degisti("doku", v))
         bosluk = QtWidgets.QWidget()
         bosluk.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Preferred)
         tb3.addWidget(bosluk)
@@ -785,7 +938,7 @@ class AnaPencere(QtWidgets.QMainWindow):
         self.kaydirma.verticalScrollBar().valueChanged.connect(self._kaydirildi)
         self.bos_ekran = QtWidgets.QLabel(
             "<div style='color:#e8eaed; font-size:18px;'>"
-            "<p style='font-size:28px;'><b>PDF Aracı</b></p>"
+            "<p style='font-size:28px;'><b>Pedefe</b></p>"
             "<p>PDF açmak için <b>Ctrl+O</b>'ya bas ya da dosyayı buraya sürükle.</p>"
             "<p>Yeni PDF için <b>Ctrl+N</b>, birleştirmek için <b>Ctrl+M</b>.</p>"
             "<p>Tüm kısayollar: <b>F1</b></p></div>")
@@ -822,6 +975,10 @@ class AnaPencere(QtWidgets.QMainWindow):
         yollar = [u.toLocalFile() for u in ev.mimeData().urls() if u.isLocalFile()]
         pdfler = [y for y in yollar if y.lower().endswith(".pdf")]
         resimler = [y for y in yollar if y.lower().endswith(I.RESIM_UZANTILARI)]
+        wordler = [y for y in yollar if y.lower().endswith(WORD_UZANTILARI)]
+        if wordler and len(wordler) == len(yollar):
+            self.word_pdf_cevir(wordler[0])
+            return
         if self.doc is not None and resimler and len(resimler) == len(yollar):
             konum = ev.position().toPoint() if hasattr(ev, "position") else ev.pos()
             hedef = self._sayfa_noktasi(self.mapToGlobal(konum))
@@ -913,16 +1070,30 @@ class AnaPencere(QtWidgets.QMainWindow):
             return "fosforlu", spec
         if tur == "kalem" and not spec.get("alt"):
             return "kalem", spec
-        if tur in ("cizgi", "dikdortgen", "elips", "cokgen", "kalem"):
+        if tur in ("cizgi", "dikdortgen", "elips", "cokgen", "kalem", "vektor"):
             return "sekil", spec
         return None, spec
+
+    @staticmethod
+    def _spec_stili(spec):
+        """Stil çubuğunda gösterilecek değerler (vektör nesnede ilk parçadan)."""
+        if spec["tur"] == "vektor":
+            pc = spec["parcalar"][0] if spec["parcalar"] else {}
+            st = {k: pc.get(k) for k in ("renk", "dolgu", "kalinlik", "kesik", "saydam")}
+            st["kesik"] = st["kesik"] if st["kesik"] in N.KESIKLER else "duz"
+            st["kalinlik"] = st["kalinlik"] or 0
+            st["saydam"] = st["saydam"] if st["saydam"] is not None else 1
+            st["doku"] = spec.get("doku", "duz")
+            return st
+        return spec
 
     def _stil_cubugu_guncelle(self):
         aile, spec = self._secim_ailesi()
         kaynak, baslik = None, ""
         if spec is not None and aile:
-            kaynak = dict(self.stil[aile], **{k: v for k, v in spec.items() if k in self.stil[aile]})
-            baslik = "Seçili nesne:"
+            st = self._spec_stili(spec)
+            kaynak = dict(self.stil[aile], **{k: v for k, v in st.items() if k in self.stil[aile]})
+            baslik = "Seçili nesne:" + (" 🔒" if spec.get("kilitli") else "")
         else:
             spec = None
             aile = self.stil_ailesi()
@@ -941,6 +1112,11 @@ class AnaPencere(QtWidgets.QMainWindow):
                 if (spec and spec["tur"] == "cizgi") or alt in CIZGI_ALT:
                     gorunur |= {"uc1", "uc2"}
                     gorunur.discard("dolgu")
+                elif (spec and spec["tur"] in ("vektor", "dikdortgen", "elips", "cokgen")) or \
+                        alt in ("dikdortgen", "elips") + OZEL_SEKILLER:
+                    gorunur.add("doku")
+                if spec and spec["tur"] in ("vektor", "dikdortgen", "elips", "cokgen"):
+                    gorunur.add("sekil")
             self.stil_etiket.setText(baslik)
             self.w_renk.renk_ayarla(kaynak.get("renk"))
             self.w_dolgu.renk_ayarla(kaynak.get("dolgu"))
@@ -948,6 +1124,8 @@ class AnaPencere(QtWidgets.QMainWindow):
             self.w_kesik.deger_ayarla(kaynak.get("kesik", "duz"))
             self.w_uc1.deger_ayarla(kaynak.get("uc1", "yok"))
             self.w_uc2.deger_ayarla(kaynak.get("uc2", "yok"))
+            self.w_doku.deger_ayarla(kaynak.get("doku", "duz"))
+            self.w_sekil.setCurrentIndex(0)
             self.w_saydam.blockSignals(True)
             self.w_saydam.setValue(int(round(float(kaynak.get("saydam", 1)) * 100)))
             self.w_saydam.blockSignals(False)
@@ -959,12 +1137,27 @@ class AnaPencere(QtWidgets.QMainWindow):
         for e in self.hizli_eylem:
             e.setVisible(aile == "fosforlu")
         if self.secim and self.doc is not None:
+            kilit = N.kilitli_mi(self.doc, *self.secim)
             self.secim_etiket.setText("Seçili: " + N.tur_adi(self.doc, *self.secim) +
-                                      "   ·   Del: sil · Ctrl+D: çoğalt · oklar: kaydır")
+                                      ("   ·   🔒 kilitli (Ctrl+Shift+L: aç)" if kilit else
+                                       "   ·   Del: sil · Ctrl+D: çoğalt · oklar: kaydır · Ctrl+Shift+L: kilitle"))
+        elif self.icerik_secim and self.doc is not None:
+            self.secim_etiket.setText(C.oge_adi(self.icerik_secim[1]) +
+                                      "   ·   sürükle: taşı · çift tık: düzenle · renk/kalınlık değiştirince nesneye çevrilir")
         else:
             self.secim_etiket.setText("")
 
+    def _sekil_secildi(self, i):
+        k = self.w_sekil.itemData(i)
+        self.w_sekil.setCurrentIndex(0)
+        if k and self.secim:
+            self.nesne_sekil(self.secim[0], self.secim[1], k)
+
     def _stil_degisti(self, ad, deger):
+        if self.icerik_secim and not self.secim and self.icerik_secim[1]["tur"] in ("cizim", "resim"):
+            pno, o = self.icerik_secim
+            if self.icerik_cevir(pno, o) is None:
+                return
         aile, spec = self._secim_ailesi()
         if spec is not None and aile and ad in self.stil[aile]:
             if spec["tur"] == "isaretleme" and ad not in ("renk", "saydam"):
@@ -1004,8 +1197,9 @@ class AnaPencere(QtWidgets.QMainWindow):
                 self.hata("Şifre yanlış.")
         self._belge_yukle(doc, yol, sifre)
 
-    def _belge_yukle(self, doc, yol, sifre=None, degisti=False):
+    def _belge_yukle(self, doc, yol, sifre=None, degisti=False, onerilen=None):
         self.doc, self.yol, self.sifre, self.degisti = doc, yol, sifre, degisti
+        self.onerilen_ad = onerilen
         self.geri.clear()
         self.ileri.clear()
         self.arama_sonuclari = []
@@ -1078,7 +1272,7 @@ class AnaPencere(QtWidgets.QMainWindow):
         return True
 
     def _kaydet_yolu_sor(self, baslik, onek="", uzanti="pdf", filtre="PDF dosyaları (*.pdf)"):
-        ad = os.path.splitext(os.path.basename(self.yol or "belge.pdf"))[0]
+        ad = os.path.splitext(os.path.basename(self.yol or self.onerilen_ad or "belge.pdf"))[0]
         varsayilan = os.path.join(self._son_klasor(), f"{ad}{onek}.{uzanti}")
         yol, _ = QtWidgets.QFileDialog.getSaveFileName(self, baslik, varsayilan, filtre)
         if yol and not yol.lower().endswith("." + uzanti):
@@ -1153,9 +1347,8 @@ class AnaPencere(QtWidgets.QMainWindow):
             self.hata(str(e))
             return
         bicim = d.bicim()
-        filtre = {"docx": "Word belgesi (*.docx)", "doc": "Word 97-2003 belgesi (*.doc)",
-                  "rtf": "Zengin metin (*.rtf)"}[bicim]
-        yol = self._kaydet_yolu_sor("Word belgesi olarak kaydet", "", bicim, filtre)
+        uz = d.uzanti().lstrip(".")
+        yol = self._kaydet_yolu_sor("Word belgesi olarak kaydet", "", uz, f"{d.bicim_adi()} (*.{uz})")
         if not yol:
             return
         with self._bekle():
@@ -1277,6 +1470,9 @@ class AnaPencere(QtWidgets.QMainWindow):
     # ---------- nesneler ----------
     def sec(self, pno, xref):
         eski = self.secim
+        if xref is not None and self.icerik_secim:
+            self.icerik_secim = None
+            self._tum_sayfalar_guncelle()
         self.secim = (pno, xref) if xref is not None else None
         for p in {eski[0] if eski else None, pno}:
             if p is not None and 0 <= p < len(self.sayfalar):
@@ -1290,7 +1486,167 @@ class AnaPencere(QtWidgets.QMainWindow):
         self._nesne_islemi(lambda: N.boyutlandir(self.doc, pno, xref, gorsel_rect=rect, gorsel_uclar=uclar), pno)
 
     def nesne_sil(self, pno, xref):
+        if N.kilitli_mi(self.doc, pno, xref):
+            self.hata("Bu nesne kilitli. Silmek için önce kilidini aç (sağ tık → Kilidi aç).")
+            return
         self._nesne_islemi(lambda: N.sil(self.doc, pno, xref), pno, sec=False)
+
+    def nesne_kilitle(self, pno, xref, durum):
+        self._nesne_islemi(lambda: N.kilitle(self.doc, pno, xref, durum), pno)
+        self.durum.showMessage("Nesnenin konumu kilitlendi." if durum else "Kilit açıldı.", 4000)
+
+    def kilit_degistir(self):
+        if self.secim:
+            pno, xr = self.secim
+            self.nesne_kilitle(pno, xr, not N.kilitli_mi(self.doc, pno, xr))
+        else:
+            self.durum.showMessage("Önce bir nesne seç (Seç / Taşı aracı).", 4000)
+
+    def sayfa_kilitle(self, durum):
+        if self.doc is None:
+            return
+        pno = self.gecerli
+
+        def fn():
+            page = self.doc[pno]
+            xrefler = [a.xref for a in page.annots() or []]
+            for xr in xrefler:
+                N.kilitle(self.doc, pno, xr, durum)
+            return len(xrefler)
+        n = self._nesne_islemi(fn, pno, sec=False)
+        if n is not None:
+            self.durum.showMessage(f"{n} nesne {'kilitlendi' if durum else 'kilidi açıldı'}.", 5000)
+
+    def nesne_sekil(self, pno, xref, tur):
+        self._nesne_islemi(lambda: N.sekil_degistir(self.doc, pno, xref, tur), pno)
+
+    # --- Word → PDF ve filigran
+    def word_pdf_cevir(self, yol=None):
+        if not yol:
+            yol, _ = QtWidgets.QFileDialog.getOpenFileName(
+                self, "Word belgesini PDF'ye çevir", self._son_klasor(),
+                "Belgeler (*.docx *.doc *.rtf *.odt *.txt);;Tüm dosyalar (*)")
+        if not yol or not self.kaydedilsin_mi():
+            return
+        from . import wordpdf
+        import tempfile
+        gecici = os.path.join(tempfile.mkdtemp(), "donusum.pdf")
+        try:
+            with self._bekle():
+                self.durum.showMessage("Dönüştürülüyor…")
+                yontem = wordpdf.donustur(yol, gecici)
+                doc = I.ac(gecici)
+        except Exception as e:  # noqa: BLE001
+            self.hata(f"Dönüştürülemedi:\n{yol}\n\n{e}")
+            return
+        hedef = os.path.splitext(yol)[0] + ".pdf"
+        self._belge_yukle(doc, None, degisti=True, onerilen=hedef)
+        ad = {"word": "Microsoft Word", "libreoffice": "LibreOffice"}.get(yontem, "Pedefe'nin kendi dönüştürücüsü")
+        self.durum.showMessage(f"Dönüştürüldü ({ad} ile). Kaydetmek için Ctrl+S.", 10000)
+
+    def filigran_ekle(self):
+        if self.doc is None:
+            return
+        d = D.FiligranDiyalog(self, self.doc, self.gecerli)
+        if not exec_(d):
+            return
+        try:
+            sayfalar = d.sayfalar()
+        except I.AralikHatasi as e:
+            self.hata(str(e))
+            return
+        with self._bekle():
+            ok = self.belge_duzenle(lambda doc: d.uygula(doc, sayfalar))
+        if ok:
+            self.durum.showMessage(f"Filigran {len(sayfalar)} sayfaya eklendi. Kaldırmak için Araçlar → "
+                                   "Filigranı kaldır.", 8000)
+
+    def filigran_kaldir(self):
+        if self.doc is None:
+            return
+        from . import filigran
+        with self._bekle():
+            adaylar = filigran.filigran_bul(self.doc)
+        if not adaylar:
+            self.bilgi("Bu belgede ayrı nesne olarak tanınan bir filigran bulunamadı.\n\n"
+                       "Filigran sayfaya düz yazı ya da şekil olarak gömülmüşse, \"Seç / Taşı\" aracıyla "
+                       "üstüne tıklayıp Sil diyebilirsin.")
+            return
+        d = D.FiligranKaldirDiyalog(self, adaylar)
+        if not exec_(d):
+            return
+        secilen = d.secilenler()
+        if not secilen:
+            return
+        sonuc = {}
+        with self._bekle():
+            self.belge_duzenle(lambda doc: sonuc.setdefault("n", filigran.filigran_kaldir(doc, secilen)))
+        self.durum.showMessage(f"{sonuc.get('n', 0)} filigran öğesi kaldırıldı. Geri almak için Ctrl+Z.", 8000)
+
+    # --- PDF'nin kendi nesneleri
+    def icerik_sec(self, pno, oge):
+        eski = self.icerik_secim
+        self.icerik_secim = (pno, oge) if oge is not None else None
+        for p in {eski[0] if eski else None, pno}:
+            if p is not None and 0 <= p < len(self.sayfalar):
+                self.sayfalar[p].update()
+        self._stil_cubugu_guncelle()
+
+    def icerik_cevir(self, pno, oge):
+        """PDF nesnesini düzenlenebilir Pedefe nesnesine çevirir ve seçer."""
+        self.icerik_secim = None
+        xr = self._nesne_islemi(lambda: C.cevir(self.doc, pno, oge), pno)
+        if xr is not None:
+            self.arac_sec("sec")
+            self.durum.showMessage("Artık düzenlenebilir: renk, kontur, doku, şekil değiştirilebilir; "
+                                   "taşınabilir ve kilitlenebilir.", 8000)
+        return xr
+
+    def icerik_tasi(self, pno, oge, dx, dy):
+        self.icerik_secim = None
+
+        def fn():
+            xr = C.cevir(self.doc, pno, oge)
+            return N.tasi(self.doc, pno, xr, dx, dy)
+        self._nesne_islemi(fn, pno)
+
+    def icerik_sil(self, pno, oge):
+        self.icerik_secim = None
+        self._nesne_islemi(lambda: C.sil(self.doc, pno, oge), pno, sec=False)
+
+    def icerik_duzenle(self, pno, oge):
+        if oge["tur"] == "yazi":
+            self.icerik_secim = None
+            self.mevcut_metni_duzenle(pno, C.gorsel_kutu(self.doc[pno], dict(oge, u=oge["blok"])))
+        else:
+            self.icerik_cevir(pno, oge)
+
+    def nesneleri_goster_degistir(self):
+        self.nesneleri_goster = self.a_goster.isChecked()
+        if self.nesneleri_goster and self.arac != "sec":
+            self.arac_sec("sec")
+        self._tum_sayfalar_guncelle()
+
+    def sayfayi_ayristir(self):
+        if self.doc is None:
+            return
+        pno = self.gecerli
+        k = QtWidgets.QMessageBox(self)
+        k.setWindowTitle("Bu sayfayı nesnelere ayır")
+        k.setIcon(QtWidgets.QMessageBox.Question)
+        k.setText(f"Sayfa {pno + 1}'deki tüm şekiller ve resimler taşınabilir, düzenlenebilir nesnelere "
+                  "çevrilecek. Yazılar da kutulara çevrilsin mi?\n\n(Geri almak için Ctrl+Z)")
+        yazili = k.addButton("Şekil, resim ve yazılar", QtWidgets.QMessageBox.AcceptRole)
+        yazisiz = k.addButton("Yalnız şekil ve resimler", QtWidgets.QMessageBox.AcceptRole)
+        k.addButton("Vazgeç", QtWidgets.QMessageBox.RejectRole)
+        exec_(k)
+        if k.clickedButton() not in (yazili, yazisiz):
+            return
+        with self._bekle():
+            n = self._nesne_islemi(lambda: C.sayfayi_ayristir(self.doc, pno, yazilar=k.clickedButton() is yazili),
+                                   pno, sec=False)
+        if n is not None:
+            self.durum.showMessage(f"{n} nesne oluşturuldu. Seç / Taşı aracıyla düzenleyebilirsin.", 8000)
 
     def nesne_cogalt(self, pno, xref):
         self._nesne_islemi(lambda: N.cogalt(self.doc, pno, xref), pno)
@@ -1413,8 +1769,15 @@ class AnaPencere(QtWidgets.QMainWindow):
                     uc1 = uc2 = st["uc2"] if st["uc2"] != "yok" else "kapali"
                 self._nesne_islemi(lambda: N.cizgi_ekle(self.doc, pno, a, b, kesik=kesik, uc1=uc1, uc2=uc2,
                                                         **ortak), pno)
-            elif alt in ("dikdortgen", "elips"):
-                if not tik:
+            elif alt in ("dikdortgen", "elips") + OZEL_SEKILLER:
+                if tik:
+                    return
+                doku = st.get("doku", "duz")
+                if alt in OZEL_SEKILLER or doku != "duz":
+                    self._nesne_islemi(lambda: N.sekil_ekle_ozel(
+                        self.doc, pno, alt, r, renk=st["renk"], dolgu=st["dolgu"], kalinlik=st["kalinlik"],
+                        kesik=st["kesik"], saydam=st["saydam"], doku=doku), pno)
+                else:
                     self._nesne_islemi(lambda: N.sekil_ekle(self.doc, pno, alt, r, dolgu=st["dolgu"],
                                                             kesik=st["kesik"], **ortak), pno)
             else:
@@ -1575,6 +1938,10 @@ class AnaPencere(QtWidgets.QMainWindow):
             pg.add_redact_annot(N.gorselden(pg, sinir), fill=False)
             pg.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE,
                                 graphics=getattr(pymupdf, "PDF_REDACT_LINE_ART_NONE", 0))
+            if pg.rotation:  # döndürülmüş sayfada yazı özgün yönünde kalsın
+                U = N.gorselden(pg, sinir)
+                return N.metin_kutusu_ekle_u(self.doc, pno, pymupdf.Rect(U.x0 - 1, U.y0 - 1, U.x0 - 1 + g,
+                                                                         U.y0 - 1 + h), html, rot=0, **spec)
             return N.metin_kutusu_ekle(self.doc, pno, pymupdf.Rect(sinir.x0 - 1, sinir.y0 - 1, sinir.x0 - 1 + g,
                                                                    sinir.y0 - 1 + h), html, **spec)
         self._nesne_islemi(fn, pno)
@@ -1652,6 +2019,7 @@ class AnaPencere(QtWidgets.QMainWindow):
 
     # ---------- görünüm ----------
     def yeniden_kur(self, koru=False):
+        self.icerik_secim = None
         kay = self.kaydirma.verticalScrollBar().value() if koru else 0
         for w in self.sayfalar:
             self.dikey.removeWidget(w)
@@ -1721,6 +2089,8 @@ class AnaPencere(QtWidgets.QMainWindow):
 
     def sayfa_yenile(self, no):
         if 0 <= no < len(self.sayfalar):
+            self.sayfalar[no].icerik_listesi = None
+            self.sayfalar[no].uzerindeki = None
             self.sayfalar[no].resim = None
             self.sayfalar[no].ciz()
             self.sayfalar[no].update()
@@ -2282,6 +2652,49 @@ def _oztest(app, p):
     yeni = O.yeni_pdf("A4", False, 1, 20, 2, 8, "kesikli", "cizgili", 8, ["Ad Soyad", "Sınıf"],
                       N.duz_metinden_html("Sütun metni " * 200, "Lato", 11))
     dene("yeni pdf", yeni.page_count >= 1)
+    # PDF'nin kendi nesneleri: tanı, çevir, taşı, doku, şekil, kilit
+    d2 = pymupdf.open()
+    sy = d2.new_page()
+    sy.draw_rect((50, 50, 250, 150), color=(1, 0, 0), fill=(1, 1, 0), width=3)
+    sy.draw_circle((400, 100), 40, color=(0, 0, 1), width=2)
+    p.doc.insert_pdf(d2)
+    son = p.doc.page_count - 1
+    p.yeniden_kur()
+    app.processEvents()
+    o = C.noktadaki(p.doc[son], (420, 62))
+    dene("nesne tanıma", o is not None and o["tur"] == "cizim")
+    if o is not None:
+        xr = p.icerik_cevir(son, o)
+        dene("nesneye çevirme", xr is not None)
+        if xr is not None:
+            p.nesne_tasi(son, xr, 0, 100)
+            p._stil_degisti("doku", "capraz")
+            p.nesne_sekil(son, p.secim[1], "yildiz")
+            p.nesne_kilitle(son, p.secim[1], True)
+            dene("kilit", N.kilitli_mi(p.doc, son, p.secim[1]))
+    # filigran
+    from . import filigran, wordpdf
+    try:
+        filigran.metin_filigrani_ekle(p.doc, "GİZLİ ÖĞRETMEN", aci=45)
+        dene("filigran ekle", any(a["id"] == "pedefe" for a in filigran.filigran_bul(p.doc)))
+        dene("filigran kaldır", filigran.pedefe_filigranlari_kaldir(p.doc) > 0)
+    except Exception as e:  # noqa: BLE001
+        hatalar.append(f"filigran: {e}")
+    # Word → PDF (dahili) ve ODT çıktısı
+    try:
+        import docx
+        wd = docx.Document()
+        wd.add_heading("Başlık ğüşıöç", 1)
+        wd.add_paragraph("Paragraf İĞŞ").runs[0].bold = True
+        wyol = os.path.join(klasor, "w.docx")
+        wd.save(wyol)
+        wpdf = os.path.join(klasor, "w.pdf")
+        wordpdf.donustur(wyol, wpdf, yontem="dahili")
+        dene("word→pdf", "Paragraf İĞŞ" in pymupdf.open(wpdf)[0].get_text())
+        disaaktar.aktar(p.doc, os.path.join(klasor, "c.odt"), "odt", "metin")
+        dene("odt", os.path.getsize(os.path.join(klasor, "c.odt")) > 500)
+    except Exception as e:  # noqa: BLE001
+        hatalar.append(f"word: {e}")
     dene("kaydet", p._kaydet_yol(os.path.join(klasor, "kayit.pdf")))
     e = pymupdf.open(os.path.join(klasor, "kayit.pdf"))
     dene("nesneler kalıcı", sum(1 for a in e[0].annots() if N.spec_oku(e, a.xref)) >= 3)
