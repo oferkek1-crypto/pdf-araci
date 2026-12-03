@@ -2506,7 +2506,7 @@ class AnaPencere(QtWidgets.QMainWindow):
     # ---------- yardımcılar ----------
     def hata(self, metin):
         if getattr(self, "_oztest", False):  # derleme öz testi: pencere açma, yaz
-            print("HATA PENCERESI:", metin, flush=True)
+            _yaz("HATA PENCERESI:", metin)
             self._oztest_hatalari.append(metin)
             return
         k = QtWidgets.QMessageBox(self)
@@ -2528,7 +2528,7 @@ class AnaPencere(QtWidgets.QMainWindow):
 
     def bilgi(self, metin, ac=None, klasor=None, dosya=None, baslik=UYGULAMA):
         if getattr(self, "_oztest", False):
-            print("BILGI:", metin, flush=True)
+            _yaz("BILGI:", metin)
             return
         k = QtWidgets.QMessageBox(self)
         k.setWindowTitle(baslik)
@@ -2587,6 +2587,18 @@ def _turkce_ceviri(app):
     return bool(app._ceviriler)
 
 
+def _yaz(*parcalar):
+    """Konsola güvenle yazar: kodlama hatası ya da kapalı çıktı programı asla düşürmez."""
+    metin = " ".join(str(x) for x in parcalar)
+    try:
+        print(metin, flush=True)
+    except Exception:  # noqa: BLE001
+        try:
+            print(metin.encode("ascii", "backslashreplace").decode("ascii"), flush=True)
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def _adim_yaz(ad):
     f = getattr(calistir, "_izleme", None)
     if f:
@@ -2597,13 +2609,18 @@ def _adim_yaz(ad):
 def calistir(argv=None):
     argv = list(sys.argv if argv is None else argv)
     izleme = os.environ.get("OZTEST_IZLEME")
+    for akis in (sys.stdout, sys.stderr):  # yönlendirilmiş çıktıda Türkçe harfler için
+        try:
+            akis.reconfigure(encoding="utf-8", errors="backslashreplace")
+        except Exception:  # noqa: BLE001
+            pass
     if "--oztest" in argv:  # yakalanmamış hata pencere açmasın (derleme makinesinde sonsuza dek bekler)
         import traceback
 
         def _kanca(tip, deger, tb):
             metin = "".join(traceback.format_exception(tip, deger, tb))
             try:
-                print("OZTEST HATA (yakalanmamış):\n" + metin, flush=True)
+                _yaz("OZTEST HATA (yakalanmamış):\n" + metin)
                 _adim_yaz("YAKALANMAMIŞ HATA\n" + metin)
             finally:
                 os._exit(1)
@@ -2653,7 +2670,7 @@ def _oztest(app, p):
         return _oztest_calistir(app, p)
     except BaseException:  # noqa: BLE001
         metin = traceback.format_exc()
-        print("OZTEST HATA: beklenmeyen istisna\n" + metin, flush=True)
+        _yaz("OZTEST HATA: beklenmeyen istisna\n" + metin)
         _adim_yaz("İSTİSNA\n" + metin)
         return 1
 
@@ -2667,7 +2684,7 @@ def _oztest_calistir(app, p):
     p._oztest_hatalari = hatalar
 
     def adim(ad):
-        print("ADIM:", ad, flush=True)
+        _yaz("ADIM:", ad)
         _adim_yaz(ad)
 
     def dene(ad, kosul):
@@ -2762,5 +2779,5 @@ def _oztest_calistir(app, p):
     e = pymupdf.open(os.path.join(klasor, "kayit.pdf"))
     dene("nesneler kalıcı", sum(1 for a in e[0].annots() if N.spec_oku(e, a.xref)) >= 3)
     p.degisti = False
-    print("OZTEST", "TAMAM" if not hatalar else "HATA: " + " | ".join(hatalar), flush=True)
+    _yaz("OZTEST", "TAMAM" if not hatalar else "HATA: " + " | ".join(hatalar))
     return 0 if not hatalar else 1
