@@ -250,11 +250,19 @@ def _story_pdf(html, cikti, sayfa=None, kenar=None, satir=1.15, ek_css="", resim
         if n > 5000:  # sonsuz döngü güvencesi
             break
     yazici.close()
+    from . import ligatur
+    belge = pymupdf.open("pdf", buf.getvalue())
+    ligatur.duzelt(belge)  # birleşik harfler (ti, fi…) doğru kopyalansın
+    try:
+        belge.subset_fonts()
+    except Exception:  # noqa: BLE001
+        pass
+    veri = belge.tobytes(garbage=3, deflate=True)
     hedef_klasor = os.path.dirname(os.path.abspath(cikti))
     os.makedirs(hedef_klasor, exist_ok=True)
     gecici = os.path.join(hedef_klasor, "." + os.path.basename(cikti) + ".tmp")
     with open(gecici, "wb") as f:
-        f.write(buf.getvalue())
+        f.write(veri)
     os.replace(gecici, cikti)
 
 

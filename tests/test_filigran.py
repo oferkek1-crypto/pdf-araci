@@ -98,13 +98,17 @@ def test_turkce_yazi_tipi_gomulu():
 def test_arkada_onde():
     for arkada in (True, False):
         d = _belge(siyah_kutu=True)
-        F.metin_filigrani_ekle(d, "████████", renk=KIRMIZI, aci=0, boyut=80, arkada=arkada)
+        # Tam blok (█) her yazı tipinde yok (Windows Calibri'de yok); kalın "M" dizisi kullanılır ve
+        # siyah kutunun içindeki tüm pikseller taranır.
+        F.metin_filigrani_ekle(d, "MMMMMMMM", aile="PT Sans", kalin=True, renk=KIRMIZI, aci=0, boyut=80,
+                               arkada=arkada)
         pix = d[0].get_pixmap(dpi=72, alpha=False)
-        r, g, b = _pix_at(pix, 297, 420)
+        kirmizilar = [_pix_at(pix, x, y) for x in range(250, 345, 3) for y in range(395, 445, 3)]
+        kirmizilar = [c for c in kirmizilar if c[0] > 40 and c[1] < 20]
         if arkada:
-            assert (r, g, b) == (0, 0, 0)
+            assert not kirmizilar  # siyah kutu filigranı örter
         else:
-            assert r > 40 and g < 20  # siyahın üstünde yarı saydam kırmızı
+            assert kirmizilar  # siyahın üstünde yarı saydam kırmızı
 
 
 def test_dosenmis_ve_cok_satir():

@@ -296,6 +296,8 @@ def metin_sayfasi(spec, w, h):
         for c in _sutunlar(ic, sutun, aralik)[:-1]:
             x = c.x1 + aralik / 2
             sayfa.draw_line((x, ic.y0), (x, ic.y1), color=(0.5, 0.5, 0.5), width=0.6)
+    from . import ligatur
+    ligatur.duzelt(belge)  # Calibri vb. birleşik harfler doğru kopyalansın (küçültmeden önce)
     try:
         belge.subset_fonts()
     except Exception:  # noqa: BLE001

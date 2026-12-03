@@ -125,6 +125,8 @@ def yeni_pdf(boyut="A4", yatay=False, sayfa_sayisi=1, kenar_mm=20, sutun=1, aral
                 x = c.x1 + aralik_mm * MM / 2
                 page.draw_line((x, kolonlar[0].y0), (x, kolonlar[0].y1), color=(0.55, 0.55, 0.55),
                                width=0.6, dashes="[4 3] 0" if ayirici == "kesikli" else None)
+    from . import ligatur
+    ligatur.duzelt(doc)
     try:
         doc.subset_fonts()
     except Exception:  # noqa: BLE001
