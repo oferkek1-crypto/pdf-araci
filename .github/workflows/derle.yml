@@ -68,7 +68,7 @@ jobs:
           Write-Host "--- hata ---"; if (Test-Path oztest_hata.txt) { Get-Content oztest_hata.txt }
           Write-Host "--- izleme ---"; if (Test-Path oztest_izleme.txt) { Get-Content oztest_izleme.txt }
           $cikti = if (Test-Path oztest.txt) { Get-Content oztest.txt -Raw } else { "" }
-          if ($cikti -notmatch "OZTEST TAMAM") { exit 1 }
+          if ($cikti -notmatch "OZTEST TAMAM") { throw "Exe öz testi başarısız (yukarıdaki çıktıya bak)" }
 
       - name: Kurulum dosyası ve taşınabilir sürüm
         shell: pwsh

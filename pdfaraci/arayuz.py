@@ -2597,9 +2597,20 @@ def _adim_yaz(ad):
 def calistir(argv=None):
     argv = list(sys.argv if argv is None else argv)
     izleme = os.environ.get("OZTEST_IZLEME")
+    if "--oztest" in argv:  # yakalanmamış hata pencere açmasın (derleme makinesinde sonsuza dek bekler)
+        import traceback
+
+        def _kanca(tip, deger, tb):
+            metin = "".join(traceback.format_exception(tip, deger, tb))
+            try:
+                print("OZTEST HATA (yakalanmamış):\n" + metin, flush=True)
+                _adim_yaz("YAKALANMAMIŞ HATA\n" + metin)
+            finally:
+                os._exit(1)
+        sys.excepthook = _kanca
     if "--oztest" in argv and izleme:  # takılırsa 100 sn sonra nerede olduğunu yaz ve çık
         import faulthandler
-        calistir._izleme = open(izleme, "w", buffering=1)
+        calistir._izleme = open(izleme, "w", buffering=1, encoding="utf-8")
         calistir._izleme.write("ADIM: başlatıldı\n")
         faulthandler.dump_traceback_later(100, exit=True, file=calistir._izleme)
     if hasattr(Qt, "AA_EnableHighDpiScaling"):
@@ -2633,6 +2644,17 @@ def calistir(argv=None):
 
 def _oztest(app, p):
     """Paketlenmiş exe'nin eksiksiz olduğunu denetler (derleme sırasında)."""
+    import traceback
+    try:
+        return _oztest_calistir(app, p)
+    except BaseException:  # noqa: BLE001
+        metin = traceback.format_exc()
+        print("OZTEST HATA: beklenmeyen istisna\n" + metin, flush=True)
+        _adim_yaz("İSTİSNA\n" + metin)
+        return 1
+
+
+def _oztest_calistir(app, p):
     import tempfile
     from . import yazitipleri as Y
     klasor = tempfile.mkdtemp()
