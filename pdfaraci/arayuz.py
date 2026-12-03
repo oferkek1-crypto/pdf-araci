@@ -2505,6 +2505,10 @@ class AnaPencere(QtWidgets.QMainWindow):
 
     # ---------- yardımcılar ----------
     def hata(self, metin):
+        if getattr(self, "_oztest", False):  # derleme öz testi: pencere açma, yaz
+            print("HATA PENCERESI:", metin, flush=True)
+            self._oztest_hatalari.append(metin)
+            return
         k = QtWidgets.QMessageBox(self)
         k.setIcon(QtWidgets.QMessageBox.Warning)
         k.setWindowTitle(UYGULAMA)
@@ -2523,6 +2527,9 @@ class AnaPencere(QtWidgets.QMainWindow):
         return k.clickedButton() is evet
 
     def bilgi(self, metin, ac=None, klasor=None, dosya=None, baslik=UYGULAMA):
+        if getattr(self, "_oztest", False):
+            print("BILGI:", metin, flush=True)
+            return
         k = QtWidgets.QMessageBox(self)
         k.setWindowTitle(baslik)
         k.setText(metin)
@@ -2613,6 +2620,8 @@ def _oztest(app, p):
     from . import yazitipleri as Y
     klasor = tempfile.mkdtemp()
     hatalar = []
+    p._oztest = True
+    p._oztest_hatalari = hatalar
 
     def dene(ad, kosul):
         if not kosul:
@@ -2699,5 +2708,5 @@ def _oztest(app, p):
     e = pymupdf.open(os.path.join(klasor, "kayit.pdf"))
     dene("nesneler kalıcı", sum(1 for a in e[0].annots() if N.spec_oku(e, a.xref)) >= 3)
     p.degisti = False
-    print("OZTEST", "TAMAM" if not hatalar else "HATA: " + ", ".join(hatalar))
+    print("OZTEST", "TAMAM" if not hatalar else "HATA: " + " | ".join(hatalar), flush=True)
     return 0 if not hatalar else 1
