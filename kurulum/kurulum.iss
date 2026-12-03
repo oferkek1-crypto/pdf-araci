@@ -1,8 +1,8 @@
 ﻿; Pedefe kurulum betiği (Inno Setup 6)
-; Derleme: iscc /DSurum=1.2.0 kurulum\kurulum.iss  (önce PyInstaller çıktısı dist\Pedefe olmalı)
+; Derleme: iscc /DSurum=1.3.0 kurulum\kurulum.iss  (önce PyInstaller çıktısı dist\Pedefe olmalı)
 
 #ifndef Surum
-  #define Surum "1.2.0"
+  #define Surum "1.3.0"
 #endif
 #define Ad "Pedefe"
 #define Exe "Pedefe.exe"
